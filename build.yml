@@ -1,0 +1,1539 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate project files
+        run: |
+          mkdir -p "TiguanObd/app"
+          cat > "TiguanObd/app/build.gradle.kts" <<'END_OF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.tiguanobd"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.tiguanobd"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main"
+          cat > "TiguanObd/app/src/main/AndroidManifest.xml" <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
+              <application
+                  android:label="سكانير تيغوان"
+                  android:icon="@mipmap/ic_launcher"
+                  android:theme="@style/Theme.Material3.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/java/com/example/tiguanobd"
+          cat > "TiguanObd/app/src/main/java/com/example/tiguanobd/GaugeView.kt" <<'END_OF_FILE'
+          package com.example.tiguanobd
+
+          import android.animation.ValueAnimator
+          import android.content.Context
+          import android.graphics.*
+          import android.view.View
+          import android.view.animation.OvershootInterpolator
+          import kotlin.math.cos
+          import kotlin.math.roundToInt
+          import kotlin.math.sin
+
+          /** Realistic dial gauge, drawn in a 100-unit coordinate space (centre 50,52). */
+          class GaugeView(ctx: Context) : View(ctx) {
+              var label = ""; var unit = ""; var min = 0.0; var max = 100.0; var dec = 0
+              private var shown = 0f
+              private var text = "--"
+              private var anim: ValueAnimator? = null
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val needle = Path().apply {
+                  moveTo(50f, 19f); lineTo(51.7f, 52f); lineTo(50f, 61f); lineTo(48.3f, 52f); close()
+              }
+              private val glass = Path().apply {
+                  moveTo(10.5f, 43f); cubicTo(14f, 20f, 86f, 20f, 89.5f, 43f); quadTo(50f, 29f, 10.5f, 43f); close()
+              }
+
+              init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+              fun setValue(v: Double?) {
+                  if (v == null) { text = "--"; invalidate(); return }
+                  text = "%.${dec}f".format(v)
+                  val target = ((v - min) / (max - min)).coerceIn(0.0, 1.0).toFloat()
+                  anim?.cancel()
+                  anim = ValueAnimator.ofFloat(shown, target).apply {
+                      duration = 450
+                      interpolator = OvershootInterpolator(0.8f)
+                      addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+                      start()
+                  }
+              }
+
+              override fun onMeasure(w: Int, h: Int) {
+                  val s = MeasureSpec.getSize(w)
+                  setMeasuredDimension(s, (s * 1.14f).toInt())
+              }
+
+              private fun theta(f: Float) = -135f + 270f * f
+              private fun px(f: Float, r: Float) = 50f + r * sin(Math.toRadians(theta(f).toDouble())).toFloat()
+              private fun py(f: Float, r: Float) = 52f - r * cos(Math.toRadians(theta(f).toDouble())).toFloat()
+
+              private fun nl(v: Double, rg: Double): String {
+                  val s: Double = when { rg >= 20 -> v.roundToInt().toDouble(); rg >= 2 -> (v * 10).roundToInt() / 10.0; else -> (v * 100).roundToInt() / 100.0 }
+                  return if (kotlin.math.abs(s) >= 1000) "%sk".format((s / 100).roundToInt() / 10.0) else if (s == s.roundToInt().toDouble()) s.roundToInt().toString() else s.toString()
+              }
+
+              override fun onDraw(c: Canvas) {
+                  val s = width / 100f
+                  c.save(); c.scale(s, s)
+                  p.reset(); p.isAntiAlias = true
+
+                  p.shader = LinearGradient(2f, 2f, 98f, 98f,
+                      intArrayOf(0xFFF6F9FB.toInt(), 0xFF8B98A2.toInt(), 0xFFDBE2E7.toInt(), 0xFF58656F.toInt()),
+                      floatArrayOf(0f, .42f, .58f, 1f), Shader.TileMode.CLAMP)
+                  c.drawCircle(50f, 52f, 49.5f, p)
+                  p.shader = LinearGradient(97f, 99f, 3f, 5f, 0xFFAAB5BD.toInt(), 0xFF232B31.toInt(), Shader.TileMode.CLAMP)
+                  c.drawCircle(50f, 52f, 47f, p)
+                  p.shader = RadialGradient(50f, 40f, 66f, 0xFF27333C.toInt(), 0xFF070B0E.toInt(), Shader.TileMode.CLAMP)
+                  c.drawCircle(50f, 52f, 45.5f, p)
+                  p.shader = null
+
+                  // red zone
+                  p.style = Paint.Style.STROKE; p.strokeWidth = 1.8f; p.color = 0xFFE0301E.toInt()
+                  c.drawArc(RectF(50f - 43.2f, 52f - 43.2f, 50f + 43.2f, 52f + 43.2f), theta(.85f) - 90f, 40.5f, false, p)
+
+                  // ticks
+                  for (i in 0..20) {
+                      val f = i / 20f; val mj = i % 4 == 0
+                      p.strokeWidth = if (mj) 1f else .45f
+                      p.color = if (mj) 0xFFEEF3F6.toInt() else 0xFF9FB0BC.toInt()
+                      val r2 = if (mj) 34.5f else 38f
+                      c.drawLine(px(f, 41f), py(f, 41f), px(f, r2), py(f, r2), p)
+                  }
+
+                  // numbers
+                  p.style = Paint.Style.FILL; p.textAlign = Paint.Align.CENTER
+                  p.textSize = 5.4f; p.color = 0xFFDFE7EC.toInt(); p.typeface = Typeface.DEFAULT
+                  val off = (p.descent() + p.ascent()) / 2
+                  val rg = max - min
+                  for (i in 0..5) {
+                      val f = i / 5f
+                      c.drawText(nl(min + f * rg, rg), px(f, 27f), py(f, 27f) - off, p)
+                  }
+
+                  // digital value + unit
+                  p.typeface = Typeface.DEFAULT_BOLD; p.textSize = 8.5f; p.color = 0xFFFFB84D.toInt()
+                  c.drawText(text, 50f, 71f, p)
+                  p.typeface = Typeface.DEFAULT; p.textSize = 4.8f; p.color = 0xFF8FA0AC.toInt()
+                  c.drawText(unit, 50f, 77.5f, p)
+
+                  // needle with shadow
+                  c.save(); c.rotate(theta(shown), 50f, 52f)
+                  p.color = 0xFFFF5A1F.toInt(); p.setShadowLayer(1.6f, .8f, 1.3f, 0xA6000000.toInt())
+                  c.drawPath(needle, p)
+                  p.clearShadowLayer(); c.restore()
+
+                  // hub
+                  p.shader = RadialGradient(48.6f, 50.8f, 5f, 0xFFEEF2F5.toInt(), 0xFF46515A.toInt(), Shader.TileMode.CLAMP)
+                  c.drawCircle(50f, 52f, 4f, p); p.shader = null
+
+                  // glass glare
+                  p.shader = LinearGradient(0f, 20f, 0f, 43f, 0x4DFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+                  c.drawPath(glass, p); p.shader = null
+
+                  // label
+                  p.textSize = 7f; p.color = 0xFFE6EDF2.toInt(); p.typeface = Typeface.DEFAULT
+                  c.drawText(label, 50f, 108f, p)
+                  c.restore()
+              }
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/java/com/example/tiguanobd"
+          cat > "TiguanObd/app/src/main/java/com/example/tiguanobd/Gauges.kt" <<'END_OF_FILE'
+          package com.example.tiguanobd
+
+          data class Spec(
+              val pid: Int, val name: String, val unit: String,
+              val min: Double, val max: Double, val dec: Int, val f: (List<Int>) -> Double
+          )
+
+          private fun u16(d: List<Int>) = (d[0] * 256 + d[1]).toDouble()
+          private fun w(d: List<Int>, i: Int) = (d[i] * 256 + d[i + 1]).toDouble()
+
+          /** Gauges shown as dials. Other supported PIDs are listed as text under them. */
+          object Specs {
+              val ALL = listOf(
+                  Spec(0x0C, "دوران المحرك", "rpm", 0.0, 5000.0, 0) { u16(it) / 4.0 },
+                  Spec(0x0D, "السرعة", "km/h", 0.0, 220.0, 0) { it[0].toDouble() },
+                  Spec(0x05, "حرارة المبرد", "°C", 0.0, 130.0, 0) { it[0] - 40.0 },
+                  Spec(0x04, "حمل المحرك", "%", 0.0, 100.0, 0) { it[0] * 100 / 255.0 },
+                  Spec(0x0B, "ضغط المنيفولد", "kPa", 0.0, 255.0, 0) { it[0].toDouble() },
+                  Spec(0x70, "ضغط الشحن الفعلي", "kPa", 0.0, 400.0, 0) { w(it, 3) * 0.03125 },
+                  Spec(0x0F, "حرارة الهواء الداخل", "°C", -40.0, 100.0, 0) { it[0] - 40.0 },
+                  Spec(0x10, "تدفق الهواء MAF", "g/s", 0.0, 250.0, 1) { u16(it) / 100.0 },
+                  Spec(0x23, "ضغط سكة الحقن", "bar", 0.0, 2000.0, 0) { u16(it) / 10.0 },
+                  Spec(0x5D, "توقيت الحقن", "°", -20.0, 20.0, 1) { u16(it) / 128.0 - 210 },
+                  Spec(0x5E, "استهلاك الوقود", "L/h", 0.0, 50.0, 1) { u16(it) / 20.0 },
+                  Spec(0x2C, "EGR المطلوب", "%", 0.0, 100.0, 0) { it[0] * 100 / 255.0 },
+                  Spec(0x34, "أكسجين عريض", "λ", 0.5, 2.0, 2) { u16(it) / 32768.0 },
+                  Spec(0x78, "حرارة العادم EGT", "°C", -40.0, 900.0, 0) { w(it, 1) / 10.0 - 40 },
+                  Spec(0x3C, "حرارة المحفز DOC", "°C", -40.0, 900.0, 0) { u16(it) / 10.0 - 40 },
+                  Spec(0x7C, "حرارة DPF (دخول)", "°C", -40.0, 900.0, 0) { w(it, 1) / 10.0 - 40 },
+                  Spec(0x7A, "فلتر DPF: فرق الضغط", "kPa", 0.0, 40.0, 1) { (w(it, 1).let { v -> if (v > 32767) v - 65536 else v }) * 0.1 },
+                  Spec(0x73, "ضغط العادم", "kPa", 0.0, 400.0, 0) { w(it, 1) * 0.1 },
+                  Spec(0x6F, "ضغط مدخل الشاحن", "kPa", 0.0, 255.0, 0) { it[1].toDouble() },
+                  Spec(0x43, "الحمل المطلق", "%", 0.0, 200.0, 0) { u16(it) * 100 / 255.0 },
+                  Spec(0x49, "دواسة الوقود", "%", 0.0, 100.0, 0) { it[0] * 100 / 255.0 },
+                  Spec(0x5C, "حرارة زيت المحرك", "°C", 0.0, 150.0, 0) { it[0] - 40.0 },
+                  Spec(0x42, "جهد البطارية", "V", 9.0, 16.0, 1) { u16(it) / 1000.0 },
+                  Spec(0x2F, "مستوى الوقود", "%", 0.0, 100.0, 0) { it[0] * 100 / 255.0 },
+                  Spec(0x33, "الضغط الجوي", "kPa", 0.0, 255.0, 0) { it[0].toDouble() },
+                  Spec(0x46, "حرارة الجو", "°C", -40.0, 60.0, 0) { it[0] - 40.0 },
+              )
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/java/com/example/tiguanobd"
+          cat > "TiguanObd/app/src/main/java/com/example/tiguanobd/MainActivity.kt" <<'END_OF_FILE'
+          package com.example.tiguanobd
+
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.bluetooth.BluetoothDevice
+          import android.bluetooth.BluetoothManager
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.os.Build
+          import android.os.Bundle
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.text.InputType
+          import android.widget.GridLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import androidx.activity.OnBackPressedCallback
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AlertDialog
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.ContextCompat
+          import androidx.core.view.WindowCompat
+          import androidx.core.view.WindowInsetsCompat
+          import androidx.core.view.WindowInsetsControllerCompat
+          import androidx.lifecycle.lifecycleScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.Job
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.isActive
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+
+          class MainActivity : AppCompatActivity() {
+              private var obd: ObdConnection? = null
+              private var liveJob: Job? = null
+              private var devices = listOf<BluetoothDevice>()
+              private var modules = listOf<ObdConnection.Module>()
+              private var selectedModule: ObdConnection.Module? = null
+
+              private lateinit var pill: TextView
+              private lateinit var vinText: TextView
+              private lateinit var protoText: TextView
+              private lateinit var statusLine: TextView
+              private lateinit var btIcon: ImageView
+              private lateinit var tiles: GridLayout
+              private lateinit var dashboard: View
+              private lateinit var bigRow: LinearLayout
+              private lateinit var smallGrid: GridLayout
+              private lateinit var extra: TextView
+
+              private data class Tile(val label: String, val icon: Int, val action: () -> Unit)
+
+              private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { loadDevices() }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+                  pill = findViewById(R.id.pill)
+                  vinText = findViewById(R.id.vinText)
+                  protoText = findViewById(R.id.protoText)
+                  statusLine = findViewById(R.id.statusLine)
+                  btIcon = findViewById(R.id.btIcon)
+                  tiles = findViewById(R.id.tiles)
+                  dashboard = findViewById(R.id.dashboard)
+                  bigRow = findViewById(R.id.bigRow)
+                  smallGrid = findViewById(R.id.smallGrid)
+                  extra = findViewById(R.id.extra)
+
+                  setConn(false)
+                  pill.setOnClickListener { chooseDevice() }
+                  findViewById<View>(R.id.btnSettings).setOnClickListener { chooseDevice() }
+                  findViewById<Button>(R.id.btnCloseDash).apply { setTextColor(Color.WHITE); setOnClickListener { stopLive() } }
+                  onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                      override fun handleOnBackPressed() {
+                          if (dashboard.visibility == View.VISIBLE) stopLive() else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                      }
+                  })
+                  buildTiles()
+
+                  val needed = Build.VERSION.SDK_INT >= 31 &&
+                      ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                  if (needed) permLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) else loadDevices()
+              }
+
+              // ---------- UI helpers ----------
+              private fun show(t: String) { statusLine.text = t }
+
+              private fun showResult(title: String, text: String, extraLabel: String? = null, extraAction: (() -> Unit)? = null) {
+                  val dp = resources.displayMetrics.density
+                  val tv = TextView(this).apply {
+                      this.text = text; textSize = 14f; setTextIsSelectable(true)
+                      setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), 0)
+                  }
+                  val b = AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(tv) })
+                      .setPositiveButton("إغلاق", null)
+                      .setNeutralButton("نسخ") { _, _ ->
+                          (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(title, text))
+                      }
+                  if (extraLabel != null && extraAction != null) b.setNegativeButton(extraLabel) { _, _ -> extraAction() }
+                  b.show()
+              }
+
+              private fun confirm(msg: String, ok: () -> Unit) {
+                  AlertDialog.Builder(this).setMessage(msg).setPositiveButton("نعم") { _, _ -> ok() }.setNegativeButton("إلغاء", null).show()
+              }
+
+              private fun setConn(on: Boolean, label: String = "متصل") {
+                  pill.text = if (on) label else "غير متصل"
+                  pill.setTextColor(if (on) 0xFF0B5FD6.toInt() else 0xFF4B6478.toInt())
+                  btIcon.setColorFilter(if (on) 0xFF2F8BFF.toInt() else 0xFF9DB0C0.toInt())
+                  if (!on) { vinText.text = "VIN: --"; protoText.text = "PROTOCOL: --" }
+              }
+
+              private fun buildTiles() {
+                  val dp = resources.displayMetrics.density
+                  val list = listOf(
+                      Tile("الأعطال", R.drawable.ic_warning) { actDtc() },
+                      Tile("لوحة القيادة", R.drawable.ic_speed) { startDashboard() },
+                      Tile("تقرير كامل", R.drawable.ic_report) { actReport() },
+                      Tile("VIN", R.drawable.ic_info) { run("VIN") { "VIN: " + it.readVin() } },
+                      Tile("الحساسات المدعومة", R.drawable.ic_list) { actSupported() },
+                      Tile("مسح الأعطال", R.drawable.ic_delete) { confirm("مسح أعطال المحرك؟") { doClear() } },
+                      Tile("فحص الوحدات", R.drawable.ic_search) { scan() },
+                      Tile("أعطال الوحدة", R.drawable.ic_build) { actModDtc() },
+                      Tile("الترميز", R.drawable.ic_code) { actCoding() },
+                      Tile("الميزات", R.drawable.ic_tune) { actFeatures() },
+                      Tile("أدوات الصيانة", R.drawable.ic_gear) { actService() },
+                  )
+                  val sel = TypedValue()
+                  theme.resolveAttribute(android.R.attr.selectableItemBackground, sel, true)
+                  for (t in list) {
+                      val v = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                          setPadding((8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt())
+                          setBackgroundColor(Color.WHITE)
+                          foreground = ContextCompat.getDrawable(this@MainActivity, sel.resourceId)
+                          isClickable = true
+                          setOnClickListener { t.action() }
+                          addView(ImageView(this@MainActivity).apply { setImageResource(t.icon) },
+                              LinearLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt()))
+                          addView(TextView(this@MainActivity).apply {
+                              text = t.label; textSize = 13f; gravity = Gravity.CENTER
+                              setTextColor(0xFF1E2B36.toInt()); setPadding(0, (8 * dp).toInt(), 0, 0)
+                          })
+                      }
+                      val lp = GridLayout.LayoutParams(
+                          GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                          width = 0; height = (116 * dp).toInt(); setMargins(1, 1, 1, 1)
+                      }
+                      tiles.addView(v, lp)
+                  }
+              }
+
+              // ---------- connection ----------
+              @SuppressLint("MissingPermission")
+              private fun loadDevices() {
+                  val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+                  devices = try { adapter?.bondedDevices?.toList().orEmpty() } catch (_: SecurityException) { emptyList() }
+              }
+
+              @SuppressLint("MissingPermission")
+              private fun nameOf(d: BluetoothDevice) = d.name ?: d.address
+
+              private fun chooseDevice() {
+                  loadDevices()
+                  val names = devices.map { nameOf(it) } + "وضع المحاكاة (بدون سيارة)" +
+                      (if (obd != null) listOf("قطع الاتصال") else emptyList())
+                  AlertDialog.Builder(this).setTitle(if (devices.isEmpty()) "لا أجهزة مقترنة (اقرن المحوّل من إعدادات البلوتوث)" else "اختر المحوّل")
+                      .setItems(names.toTypedArray()) { _, i ->
+                          when {
+                              i < devices.size -> connect(devices[i])
+                              i == devices.size -> connect(null)
+                              else -> disconnect()
+                          }
+                      }.show()
+              }
+
+              private fun connect(d: BluetoothDevice?) {
+                  val demo = d == null
+                  stopLive(); setConn(false)
+                  pill.text = "جاري الاتصال..."
+                  show("جاري الاتصال... (شغّل الإشعال)")
+                  lifecycleScope.launch {
+                      try {
+                          obd?.close()
+                          val o = withContext(Dispatchers.IO) { ObdConnection(d).also { it.open() } }
+                          obd = o
+                          setConn(true, if (demo) "محاكاة" else "متصل")
+                          protoText.text = "PROTOCOL: ${o.protocol}"
+                          show(if (demo) "وضع المحاكاة: البيانات وهمية للتجربة فقط." else "تم الاتصال.")
+                          val vin = withContext(Dispatchers.IO) { runCatching { o.readVin() }.getOrDefault("--") }
+                          vinText.text = "VIN: $vin"
+                      } catch (e: Exception) { setConn(false); show("فشل الاتصال: ${e.message}") }
+                  }
+              }
+
+              private fun disconnect() {
+                  stopLive(); obd?.close(); obd = null; setConn(false); show("تم قطع الاتصال.")
+              }
+
+              // ---------- actions ----------
+              private fun run(title: String, extraLabel: String? = null, extra: (() -> Unit)? = null, block: (ObdConnection) -> String) {
+                  val c = obd ?: return show("اتصل بالمحوّل أولاً: اضغط «غير متصل».")
+                  stopLive()
+                  show("$title ...")
+                  lifecycleScope.launch {
+                      try {
+                          val r = withContext(Dispatchers.IO) { block(c) }
+                          show("")
+                          showResult(title, r, extraLabel, extra)
+                      } catch (e: Exception) { show("خطأ: ${e.message}") }
+                  }
+              }
+
+              private fun doClear() = run("مسح الأعطال") { c -> if (c.clearDtcs()) "تم المسح" else "لم يؤكد المحوّل المسح" }
+
+              private fun actDtc() = run("الأعطال", "مسح", { confirm("مسح أعطال المحرك؟") { doClear() } }) { c ->
+                  c.readDtcs().let { if (it.isEmpty()) "لا توجد أعطال" else it.joinToString("\n") }
+              }
+
+              private fun actSupported() = run("الحساسات المدعومة") { c ->
+                  val names = ObdConnection.LIVE.associate { it.first to it.second }
+                  c.supportedPids().joinToString("\n") { "%02X %s".format(it, names[it] ?: "") }
+              }
+
+              private fun actReport() = run("تقرير كامل") { c ->
+                  val t = c.fullReport()
+                  val f = java.io.File(getExternalFilesDir(null), "report_${System.currentTimeMillis()}.txt")
+                  f.writeText(t)
+                  t + "\n\nحُفظ في: ${f.absolutePath}"
+              }
+
+              private fun selMod(): ObdConnection.Module? =
+                  selectedModule.also { if (it == null) show("نفّذ «فحص الوحدات» واختر وحدة أولاً.") }
+
+              private fun actModDtc() {
+                  val m = selMod() ?: return
+                  run("أعطال ${m.name}", "مسح", { confirm("مسح أعطال ${m.name}؟") {
+                      run("مسح ${m.name}") { c -> if (c.clearModuleDtcs(m)) "تم المسح" else "لم تؤكد الوحدة المسح" }
+                  } }) { c -> c.readModuleDtcs(m).let { if (it.isEmpty()) "لا توجد أعطال" else it.joinToString("\n") } }
+              }
+
+              private fun actCoding() {
+                  val m = selMod() ?: return
+                  run("ترميز ${m.name}") { c ->
+                      val hex = c.readCoding(m)
+                      val f = java.io.File(getExternalFilesDir(null), "coding_${m.name.take(2)}_${System.currentTimeMillis()}.txt")
+                      f.writeText(hex)
+                      "الترميز الطويل:\n$hex\n\nحُفظت نسخة في:\n${f.absolutePath}"
+                  }
+              }
+
+              private fun scan() {
+                  val c = obd ?: return show("اتصل بالمحوّل أولاً: اضغط «غير متصل».")
+                  stopLive()
+                  show("جاري فحص الوحدات...")
+                  lifecycleScope.launch {
+                      try {
+                          modules = withContext(Dispatchers.IO) { c.scanModules() }
+                          if (modules.isEmpty()) { show("لم تستجب أي وحدة."); return@launch }
+                          show("وُجدت ${modules.size} وحدة.")
+                          AlertDialog.Builder(this@MainActivity).setTitle("اختر الوحدة")
+                              .setItems(modules.map { it.name }.toTypedArray()) { _, i ->
+                                  selectedModule = modules[i]; show("الوحدة المحددة: ${modules[i].name}")
+                              }.show()
+                      } catch (e: Exception) { show("خطأ: ${e.message}") }
+                  }
+              }
+
+              // ---------- features (long-coding bits) ----------
+              private val prefs by lazy { getSharedPreferences("features", MODE_PRIVATE) }
+              private fun posKey(m: ObdConnection.Module, f: Feature) = "${m.req}|${f.name}"
+
+              private fun actFeatures() {
+                  val m = selMod() ?: return
+                  if (obd == null) return show("اتصل بالمحوّل أولاً: اضغط «غير متصل».")
+                  val cats = Features.ALL.map { it.cat }.distinct()
+                  AlertDialog.Builder(this).setTitle("ميزات ${m.name}")
+                      .setItems((cats + "استعادة آخر نسخة احتياطية").toTypedArray()) { _, i ->
+                          if (i < cats.size) pickFeature(m, cats[i]) else restoreBackup(m)
+                      }.show()
+              }
+
+              private fun pickFeature(m: ObdConnection.Module, cat: String) {
+                  val list = Features.ALL.filter { it.cat == cat }
+                  val names = list.map { it.name + if (prefs.contains(posKey(m, it))) "  ✓" else "" }
+                  AlertDialog.Builder(this).setTitle(cat)
+                      .setItems(names.toTypedArray()) { _, i -> featureDialog(m, list[i]) }.show()
+              }
+
+              private fun featureDialog(m: ObdConnection.Module, f: Feature) {
+                  val dp = resources.displayMetrics.density
+                  val saved = prefs.getString(posKey(m, f), null)?.split(",")?.mapNotNull { it.toIntOrNull() }
+                  val byteEt = EditText(this).apply {
+                      hint = "رقم البايت (يبدأ من 0)"; inputType = InputType.TYPE_CLASS_NUMBER
+                      saved?.getOrNull(0)?.let { setText(it.toString()) }
+                  }
+                  val bitEt = EditText(this).apply {
+                      hint = "رقم البت (0 إلى 7)"; inputType = InputType.TYPE_CLASS_NUMBER
+                      saved?.getOrNull(1)?.let { setText(it.toString()) }
+                  }
+                  val note = TextView(this).apply {
+                      textSize = 13f
+                      text = "موضع هذه الميزة في الترميز الطويل يختلف حسب الوحدة وإصدار برنامجها. " +
+                          "خذه من دليل ترميز موثوق لنفس الوحدة والإصدار. الوحدة المعتادة: ${f.hint}."
+                  }
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding((22 * dp).toInt(), (8 * dp).toInt(), (22 * dp).toInt(), 0)
+                      addView(note); addView(byteEt); addView(bitEt)
+                  }
+                  fun pos(): Pair<Int, Int>? {
+                      val b = byteEt.text.toString().toIntOrNull(); val t = bitEt.text.toString().toIntOrNull()
+                      if (b == null || t == null || b < 0 || t !in 0..7) { show("أدخل رقم بايت صحيح وبت بين 0 و7."); return null }
+                      prefs.edit().putString(posKey(m, f), "$b,$t").apply()
+                      return b to t
+                  }
+                  AlertDialog.Builder(this).setTitle(f.name).setView(box)
+                      .setPositiveButton("تفعيل") { _, _ -> pos()?.let { applyFeature(m, f, it, true) } }
+                      .setNegativeButton("تعطيل") { _, _ -> pos()?.let { applyFeature(m, f, it, false) } }
+                      .setNeutralButton("قراءة الحالة") { _, _ ->
+                          pos()?.let { p ->
+                              run(f.name) { c ->
+                                  val hex = c.readCoding(m)
+                                  when (Features.bitOf(hex, p.first, p.second)) {
+                                      true -> "مفعّلة (1)"
+                                      false -> "معطّلة (0)"
+                                      null -> "الموضع خارج طول الترميز (${hex.length / 2} بايت)"
+                                  }
+                              }
+                          }
+                      }.show()
+              }
+
+              private fun applyFeature(m: ObdConnection.Module, f: Feature, pos: Pair<Int, Int>, on: Boolean) {
+                  confirm("سيتم تعديل ترميز ${m.name}:\nالبايت ${pos.first} البت ${pos.second} ← ${if (on) 1 else 0}\n\n" +
+                      "تُحفظ نسخة احتياطية أولاً. موضع خاطئ قد يعطّل وظائف في الوحدة. " +
+                      "تأكد أن البطارية مشحونة والمحرك يعمل أو الشاحن موصول. متابعة؟") {
+                      run("تعديل ${f.name}") { c ->
+                          val old = c.readCoding(m)
+                          val updated = Features.withBit(old, pos.first, pos.second, on)
+                              ?: error("الموضع خارج طول الترميز (${old.length / 2} بايت)")
+                          if (updated == old) "القيمة نفسها مسبقاً، لم يتغير شيء." else {
+                              val file = java.io.File(getExternalFilesDir(null), "coding_backup_${m.req}_${System.currentTimeMillis()}.txt")
+                              file.writeText(old)
+                              val err = c.writeCoding(m, updated)
+                              if (err != null) "فشل التعديل: $err\n(غالباً لم يتغير شيء)\nالنسخة: ${file.absolutePath}"
+                              else if (c.readCoding(m) == updated) "تم التعديل وتم التحقق.\nأطفئ الإشعال وشغّله ليظهر الأثر.\nالنسخة الاحتياطية:\n${file.absolutePath}"
+                              else "تحذير: القراءة بعد الكتابة لا تطابق المطلوب.\nاستعد النسخة من قائمة الميزات.\n${file.absolutePath}"
+                          }
+                      }
+                  }
+              }
+
+              private fun restoreBackup(m: ObdConnection.Module) {
+                  val f = getExternalFilesDir(null)?.listFiles { x -> x.name.startsWith("coding_backup_${m.req}_") }
+                      ?.maxByOrNull { it.lastModified() } ?: return show("لا توجد نسخة احتياطية لهذه الوحدة.")
+                  confirm("استعادة النسخة ${f.name} إلى ${m.name}؟") {
+                      run("استعادة الترميز") { c -> c.writeCoding(m, f.readText().trim())?.let { "فشل: $it" } ?: "تمت الاستعادة" }
+                  }
+              }
+
+              // ---------- service tools (EPB, battery registration, service reset) ----------
+              private fun svcKey(m: ObdConnection.Module, t: ServiceTool) = "svc|${m.req}|${t.name}"
+
+              private fun actService() {
+                  val m = selMod() ?: return
+                  if (obd == null) return show("اتصل بالمحوّل أولاً: اضغط «غير متصل».")
+                  val names = Service.ALL.map { it.name + if (prefs.contains(svcKey(m, it))) "  ✓" else "" }
+                  AlertDialog.Builder(this).setTitle("أدوات الصيانة — ${m.name}")
+                      .setItems(names.toTypedArray()) { _, i -> serviceDialog(m, Service.ALL[i]) }.show()
+              }
+
+              private fun serviceDialog(m: ObdConnection.Module, t: ServiceTool) {
+                  val dp = resources.displayMetrics.density
+                  val et = EditText(this).apply {
+                      hint = "طلب UDS بالهكس، سطر لكل طلب (مثال: 1003)"
+                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                      minLines = 3
+                      setText(prefs.getString(svcKey(m, t), ""))
+                  }
+                  val note = TextView(this).apply {
+                      textSize = 13f
+                      text = t.warn + "\n\nأوامر هذه الأداة تختلف حسب الوحدة والإصدار، فخذها من دليل خدمة موثوق. " +
+                          "الوحدة المعتادة: ${t.hint}. أوامر البرمجة والفلاش وإعادة التشغيل ممنوعة."
+                  }
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding((22 * dp).toInt(), (8 * dp).toInt(), (22 * dp).toInt(), 0)
+                      addView(note); addView(et)
+                  }
+                  AlertDialog.Builder(this).setTitle(t.name).setView(box)
+                      .setPositiveButton("تنفيذ") { _, _ ->
+                          val reqs = Service.parse(et.text.toString())
+                          if (reqs == null) show("أوامر غير صالحة: هكس بعدد زوجي فقط، وأوامر البرمجة والفلاش ممنوعة.")
+                          else {
+                              prefs.edit().putString(svcKey(m, t), et.text.toString()).apply()
+                              confirm("سيتم إرسال ${reqs.size} طلب إلى ${m.name}:\n${reqs.joinToString("\n")}\n\n${t.warn}\n\nمتابعة؟") {
+                                  run(t.name) { c -> c.runService(m, reqs) }
+                              }
+                          }
+                      }
+                      .setNegativeButton("إلغاء", null).show()
+              }
+
+              // ---------- dashboard ----------
+              private fun immersive(on: Boolean) {
+                  val c = WindowCompat.getInsetsController(window, window.decorView)
+                  if (on) {
+                      c.hide(WindowInsetsCompat.Type.systemBars())
+                      c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  } else {
+                      c.show(WindowInsetsCompat.Type.systemBars())
+                      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  }
+              }
+
+              private fun stopLive() {
+                  liveJob?.cancel(); liveJob = null
+                  if (dashboard.visibility == View.VISIBLE) { dashboard.visibility = View.GONE; immersive(false) }
+              }
+
+              private fun startDashboard() {
+                  val c = obd ?: return show("اتصل بالمحوّل أولاً: اضغط «غير متصل».")
+                  stopLive()
+                  show("جاري قراءة الحساسات المدعومة...")
+                  liveJob = lifecycleScope.launch {
+                      try {
+                          val sup = withContext(Dispatchers.IO) { c.supportedPids().toSet() }
+                          val specs = Specs.ALL.filter { it.pid in sup }
+                          val others = ObdConnection.LIVE.filter { l -> l.first in sup && specs.none { it.pid == l.first } }
+                          if (specs.isEmpty() && others.isEmpty()) { show("لا توجد حساسات مدعومة."); liveJob = null; return@launch }
+                          val big = specs.filter { it.pid == 0x0C || it.pid == 0x0D }.ifEmpty { specs.take(2) }
+                          val ordered = big + specs.filter { it !in big }
+                          bigRow.removeAllViews(); smallGrid.removeAllViews()
+                          val views = ordered.mapIndexed { i, s ->
+                              val g = GaugeView(this@MainActivity)
+                              g.label = s.name; g.unit = s.unit; g.min = s.min; g.max = s.max; g.dec = s.dec
+                              if (i < big.size) {
+                                  bigRow.addView(g, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                              } else {
+                                  smallGrid.addView(g, GridLayout.LayoutParams(
+                                      GridLayout.spec(GridLayout.UNDEFINED, 1f),
+                                      GridLayout.spec(GridLayout.UNDEFINED, 1f)).also { it.width = 0 })
+                              }
+                              g
+                          }
+                          show("")
+                          dashboard.visibility = View.VISIBLE
+                          immersive(true)
+                          while (isActive) {
+                              val vals = withContext(Dispatchers.IO) {
+                                  ordered.map { s -> c.pid(s.pid)?.let { d -> runCatching { s.f(d) }.getOrNull() } }
+                              }
+                              views.forEachIndexed { i, v -> v.setValue(vals[i]) }
+                              if (others.isNotEmpty()) extra.text = withContext(Dispatchers.IO) {
+                                  others.joinToString("\n") { (pid, name, fmt) ->
+                                      val d = c.pid(pid)
+                                      "$name: " + (if (d == null || d.isEmpty()) "--" else try { fmt(d) } catch (_: Exception) { "--" })
+                                  }
+                              }
+                              delay(100)
+                          }
+                      } catch (e: Exception) { stopLive(); show("خطأ: ${e.message}") }
+                  }
+              }
+
+              override fun onDestroy() { stopLive(); obd?.close(); super.onDestroy() }
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/java/com/example/tiguanobd"
+          cat > "TiguanObd/app/src/main/java/com/example/tiguanobd/ObdConnection.kt" <<'END_OF_FILE'
+          package com.example.tiguanobd
+
+          import android.annotation.SuppressLint
+          import android.bluetooth.BluetoothDevice
+          import android.bluetooth.BluetoothSocket
+          import java.io.IOException
+          import java.io.InputStream
+          import java.io.OutputStream
+          import java.util.UUID
+
+          class ObdConnection(private val device: BluetoothDevice?) {
+              private val simulated = device == null
+              private var socket: BluetoothSocket? = null
+              private lateinit var inp: InputStream
+              private lateinit var out: OutputStream
+              private var isCan = true
+              var protocol = "--"
+
+              @SuppressLint("MissingPermission")
+              fun open() {
+                  if (simulated) { isCan = true; protocol = "CAN 11/500 (SIM)"; return }
+                  val s = device!!.createRfcommSocketToServiceRecord(
+                      UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
+                  s.connect()
+                  socket = s
+                  inp = s.inputStream
+                  out = s.outputStream
+                  send("ATZ", 3000)
+                  Thread.sleep(500)
+                  for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) send(c)
+                  send("0100", 12000) // triggers protocol auto-detection
+                  val p = send("ATDPN").trim().removePrefix("A")
+                  isCan = (p.firstOrNull()?.digitToIntOrNull(16) ?: 0) >= 6
+                  protocol = when (p.firstOrNull()) {
+                      '1' -> "J1850 PWM"; '2' -> "J1850 VPW"; '3' -> "ISO 9141-2"; '4', '5' -> "KWP2000"
+                      '6' -> "CAN 11/500"; '7' -> "CAN 29/500"; '8' -> "CAN 11/250"; '9' -> "CAN 29/250"
+                      else -> p.ifEmpty { "--" }
+                  }
+              }
+
+              fun close() { try { socket?.close() } catch (_: IOException) {} }
+
+              @Synchronized
+              fun send(cmd: String, timeoutMs: Long = 5000): String {
+                  if (simulated) return Sim.reply(cmd)
+                  while (inp.available() > 0) inp.read()
+                  out.write((cmd + "\r").toByteArray()); out.flush()
+                  val sb = StringBuilder()
+                  val end = System.currentTimeMillis() + timeoutMs
+                  while (System.currentTimeMillis() < end) {
+                      if (inp.available() > 0) {
+                          val c = inp.read().toChar()
+                          if (c == '>') return sb.toString().trim()
+                          sb.append(c)
+                      } else Thread.sleep(10)
+                  }
+                  throw IOException("انتهت المهلة للأمر $cmd")
+              }
+
+              // ---------- parsing helpers ----------
+              private val hexLine = Regex("^[0-9A-Fa-f ]+$")
+
+              /** Returns list of messages; each message = list of bytes. */
+              private fun messages(resp: String): List<List<Int>> {
+                  val lines = resp.split('\r', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                  val multi = lines.any { Regex("^[0-9A-Fa-f]:").containsMatchIn(it) }
+                  val chunks = mutableListOf<String>()
+                  for (l in lines) {
+                      val t = l.replace(Regex("^[0-9A-Fa-f]:"), "").trim()
+                      if (!hexLine.matches(t)) continue
+                      val compact = t.replace(" ", "")
+                      if (compact.length % 2 != 0) continue // length header such as "014"
+                      chunks.add(compact)
+                  }
+                  fun toBytes(s: String) = s.chunked(2).map { it.toInt(16) }
+                  return if (multi) listOf(chunks.joinToString("").let(::toBytes)) else chunks.map(::toBytes)
+              }
+
+              // ---------- features ----------
+              fun readVin(): String {
+                  val msgs = messages(send("0902", 8000))
+                  for (m in msgs) {
+                      val i = (0 until m.size - 1).firstOrNull { m[it] == 0x49 && m[it + 1] == 0x02 } ?: continue
+                      val vin = m.drop(i + 3).filter { it in 0x20..0x7E }.map { it.toChar() }.joinToString("")
+                      if (vin.isNotBlank()) return vin.take(17)
+                  }
+                  return "غير متاح"
+              }
+
+              fun readDtcs(): List<String> {
+                  val result = mutableListOf<String>()
+                  for (m in messages(send("03", 8000))) {
+                      if (m.firstOrNull() != 0x43) continue
+                      var data = m.drop(1)
+                      if (isCan) data = data.drop(1) // CAN adds a DTC-count byte
+                      data.chunked(2).filter { it.size == 2 && !(it[0] == 0 && it[1] == 0) }.forEach {
+                          val letter = "PCBU"[it[0] shr 6]
+                          val d1 = (it[0] shr 4) and 0x3
+                          val code = "%c%d%X%02X".format(letter, d1, it[0] and 0xF, it[1])
+                          if (code !in result) result.add(code)
+                      }
+                  }
+                  return result
+              }
+
+              fun clearDtcs(): Boolean = send("04", 8000).contains("44")
+
+              /** Raw data bytes of a mode-01 PID, or null. */
+              fun pid(pid: Int): List<Int>? {
+                  val cmd = "01%02X".format(pid)
+                  for (m in messages(send(cmd))) {
+                      val i = (0 until m.size - 1).firstOrNull { m[it] == 0x41 && m[it + 1] == pid } ?: continue
+                      return m.drop(i + 2)
+                  }
+                  return null
+              }
+
+              fun supportedPids(): List<Int> {
+                  val list = mutableListOf<Int>()
+                  var base = 0x00
+                  while (base <= 0xC0) {
+                      val d = pid(base) ?: break
+                      if (d.size < 4) break
+                      val mask = d.take(4).fold(0L) { a, b -> (a shl 8) or b.toLong() }
+                      for (bit in 0 until 32) if ((mask shr (31 - bit)) and 1L == 1L) list.add(base + bit + 1)
+                      if (!list.contains(base + 0x20)) break
+                      base += 0x20
+                  }
+                  return list
+              }
+
+
+              // ---------- other modules (UDS over CAN) ----------
+              data class Module(val name: String, val req: String, val resp: String)
+
+              fun selectModule(m: Module) {
+                  send("ATSH ${m.req}"); send("ATCRA ${m.resp}")
+                  send("ATFCSH ${m.req}"); send("ATFCSD 300000"); send("ATFCSM1")
+              }
+
+              fun resetModule() {
+                  try { send("ATSH 7DF"); send("ATAR"); send("ATFCSM0") } catch (_: Exception) {}
+              }
+
+              /** Sends a raw UDS/KWP request; returns the final reply bytes or null if no reply. */
+              private fun uds(hex: String, timeoutMs: Long = 6000): List<Int>? {
+                  val r = send(hex, timeoutMs)
+                  for (m in messages(r)) {
+                      if (m.isEmpty()) continue
+                      if (m[0] == 0x7F && m.getOrNull(2) == 0x78) continue // response pending
+                      return m
+                  }
+                  return null
+              }
+
+              fun scanModules(): List<Module> {
+                  val found = mutableListOf<Module>()
+                  try {
+                      for (m in MODULES) {
+                          try {
+                              selectModule(m)
+                              if (uds("3E00", 1500) != null) found.add(m)
+                          } catch (_: Exception) {}
+                      }
+                  } finally { resetModule() }
+                  return found
+              }
+
+              fun readModuleDtcs(m: Module): List<String> {
+                  try {
+                      selectModule(m)
+                      val out = mutableListOf<String>()
+                      val r = uds("1902FF")
+                      if (r != null && r[0] == 0x59) {
+                          r.drop(3).chunked(4).filter { it.size == 4 }.forEach {
+                              if (it[0] == 0 && it[1] == 0 && it[2] == 0) return@forEach
+                              out.add("%c%d%X%02X-%02X  حالة %02X".format("PCBU"[it[0] shr 6], (it[0] shr 4) and 3, it[0] and 0xF, it[1], it[2], it[3]))
+                          }
+                          return out
+                      }
+                      val k = uds("1800FF00")
+                      if (k != null && k[0] == 0x58) {
+                          k.drop(2).chunked(3).filter { it.size == 3 }.forEach {
+                              if (it[0] == 0 && it[1] == 0) return@forEach
+                              out.add("%c%d%X%02X  حالة %02X".format("PCBU"[it[0] shr 6], (it[0] shr 4) and 3, it[0] and 0xF, it[1], it[2]))
+                          }
+                          return out
+                      }
+                      throw IOException("الوحدة لم تدعم قراءة الأعطال بهذه الطريقة" + (r?.let { " (رد: " + it.joinToString(" ") { b -> "%02X".format(b) } + ")" } ?: ""))
+                  } finally { resetModule() }
+              }
+
+              fun clearModuleDtcs(m: Module): Boolean {
+                  try { selectModule(m); return uds("14FFFFFF")?.firstOrNull() == 0x54 } finally { resetModule() }
+              }
+
+              /** Writes VW long coding (DID 0x0600). Returns null on success, otherwise an error text. */
+              fun writeCoding(m: Module, hex: String): String? {
+                  try {
+                      selectModule(m)
+                      uds("1003", 3000)
+                      val r = uds("2E0600" + hex, 8000) ?: return "لا رد من الوحدة"
+                      if (r[0] == 0x6E) return null
+                      if (r[0] == 0x7F) {
+                          val why = when (r.getOrNull(2)) {
+                              0x33 -> "تحتاج الوحدة تسجيل دخول (Security Access) وهو غير مدعوم هنا"
+                              0x22 -> "الشروط غير مناسبة (جرّب الإشعال فقط أو المحرك يعمل)"
+                              0x31 -> "القيمة خارج النطاق"
+                              0x13 -> "طول البيانات غير صحيح"
+                              0x7F -> "الخدمة غير مدعومة في الجلسة الحالية"
+                              else -> "رمز %02X".format(r.getOrNull(2) ?: 0)
+                          }
+                          return "رفضت الوحدة: $why"
+                      }
+                      return "رد غير متوقع"
+                  } finally { resetModule() }
+              }
+
+              /** Sends raw requests in order to one module; stops at the first refusal or silence. */
+              fun runService(m: Module, reqs: List<String>): String {
+                  try {
+                      selectModule(m)
+                      val sb = StringBuilder()
+                      for (q in reqs) {
+                          val r = uds(q, 8000)
+                          sb.appendLine(q + "  ←  " + (r?.joinToString(" ") { "%02X".format(it) } ?: "لا رد"))
+                          if (r == null || r[0] == 0x7F) { sb.appendLine("توقف عند أول رفض أو عدم رد."); break }
+                      }
+                      return sb.toString().trim()
+                  } finally { resetModule() }
+              }
+
+              /** Reads VW long coding (DID 0x0600) as hex. */
+              fun readCoding(m: Module): String {
+                  try {
+                      selectModule(m)
+                      val r = uds("220600")
+                      if (r != null && r[0] == 0x62) return r.drop(3).joinToString("") { "%02X".format(it) }
+                      throw IOException("لا يوجد ترميز طويل متاح" + (r?.let { " (رد: " + it.joinToString(" ") { b -> "%02X".format(b) } + ")" } ?: ""))
+                  } finally { resetModule() }
+              }
+
+              // ---------- full report ----------
+              private val DIDS = listOf(
+                  0xF190 to "VIN", 0xF187 to "رقم القطعة", 0xF189 to "إصدار البرنامج",
+                  0xF18C to "الرقم التسلسلي", 0xF191 to "إصدار العتاد", 0xF197 to "اسم النظام",
+                  0xF19E to "ASAM/ODX", 0xF1A2 to "إصدار ODX",
+              )
+
+              private fun fmt(bytes: List<Int>): String {
+                  val txt = bytes.filter { it in 0x20..0x7E }
+                  val hex = bytes.joinToString(" ") { "%02X".format(it) }
+                  return if (txt.size >= bytes.size * 0.8 && bytes.isNotEmpty()) txt.map { it.toChar() }.joinToString("") + "  [$hex]" else hex
+              }
+
+              fun fullReport(): String {
+                  val sb = StringBuilder()
+                  sb.appendLine("VIN: " + runCatching { readVin() }.getOrDefault("--"))
+                  sb.appendLine("\n== OBD القياسي ==")
+                  val sup = runCatching { supportedPids() }.getOrDefault(emptyList())
+                  for (p in sup) {
+                      if (p % 0x20 == 0) continue
+                      val d = runCatching { pid(p) }.getOrNull() ?: continue
+                      val live = LIVE.firstOrNull { it.first == p }
+                      val v = live?.let { runCatching { it.third(d) }.getOrNull()?.let { x -> "${it.second}: $x  " } } ?: ""
+                      sb.appendLine("PID %02X: %s[%s]".format(p, v, d.joinToString(" ") { "%02X".format(it) }))
+                  }
+                  sb.appendLine("أعطال المحرك (OBD): " + runCatching { readDtcs().ifEmpty { listOf("لا يوجد") }.joinToString(", ") }.getOrDefault("--"))
+
+                  val mods = runCatching { scanModules() }.getOrDefault(emptyList())
+                  for (m in mods) {
+                      sb.appendLine("\n== ${m.name} ==")
+                      try {
+                          selectModule(m)
+                          for ((did, name) in DIDS) {
+                              val r = runCatching { uds("22%04X".format(did), 3000) }.getOrNull()
+                              if (r != null && r[0] == 0x62) sb.appendLine("$name: " + fmt(r.drop(3)))
+                          }
+                      } catch (_: Exception) {} finally { resetModule() }
+                      sb.appendLine("الأعطال: " + runCatching { readModuleDtcs(m).ifEmpty { listOf("لا يوجد") }.joinToString("، ") }.getOrElse { "غير متاح" })
+                      sb.appendLine("الترميز: " + runCatching { readCoding(m) }.getOrElse { "غير متاح" })
+                  }
+                  return sb.toString()
+              }
+
+              companion object {
+                  // Best-known VW PQ46 CAN IDs; scan reports which actually answer. Edit if needed.
+                  val MODULES = listOf(
+                      Module("01 المحرك", "7E0", "7E8"), Module("02 القير", "7E1", "7E9"),
+                      Module("03 ABS", "713", "77D"), Module("08 المكيف", "708", "772"),
+                      Module("09 الإلكترونيات المركزية", "70E", "778"), Module("10 مساعد الركن", "70A", "774"),
+                      Module("15 الوسائد الهوائية", "715", "77F"), Module("16 عمود الدفة", "70C", "776"),
+                      Module("17 لوحة العدادات", "714", "77E"), Module("19 البوابة", "710", "77A"),
+                      Module("44 المساعدة بالدفة", "712", "77C"),
+                  )
+                  private fun u16(d: List<Int>) = d[0] * 256 + d[1]
+                  private fun s16(d: List<Int>) = u16(d).let { if (it > 32767) it - 65536 else it }
+                  private fun e(id: Int, name: String, f: (List<Int>) -> String) = Triple(id, name, f)
+                  private fun pct(d: List<Int>) = "%.1f %%".format(d[0] * 100 / 255.0)
+                  private fun trim(d: List<Int>) = "%.1f %%".format((d[0] - 128) * 100 / 128.0)
+                  private fun lam(d: List<Int>) = "λ %.3f  /  %.2f mA".format(u16(d) / 32768.0, (d[2] * 256 + d[3]) / 256.0 - 128)
+                  private fun o2n(d: List<Int>) = "%.3f V  /  تعديل %.1f %%".format(d[0] / 200.0, (d[1] - 128) * 100 / 128.0)
+                  private fun cat(d: List<Int>) = "%.1f °C".format(u16(d) / 10.0 - 40)
+
+                  val LIVE: List<Triple<Int, String, (List<Int>) -> String>> = listOf(
+                      e(0x04, "حمل المحرك") { pct(it) },
+                      e(0x05, "حرارة المبرد") { "${it[0] - 40} °C" },
+                      e(0x06, "تعديل الوقود قصير B1") { trim(it) },
+                      e(0x07, "تعديل الوقود طويل B1") { trim(it) },
+                      e(0x08, "تعديل الوقود قصير B2") { trim(it) },
+                      e(0x09, "تعديل الوقود طويل B2") { trim(it) },
+                      e(0x0A, "ضغط الوقود") { "${it[0] * 3} kPa" },
+                      e(0x0B, "ضغط المنيفولد MAP") { "${it[0]} kPa" },
+                      e(0x0C, "دوران المحرك") { "%.0f rpm".format(u16(it) / 4.0) },
+                      e(0x0D, "السرعة") { "${it[0]} km/h" },
+                      e(0x0E, "توقيت الإشعال") { "%.1f °".format(it[0] / 2.0 - 64) },
+                      e(0x0F, "حرارة الهواء الداخل") { "${it[0] - 40} °C" },
+                      e(0x10, "تدفق الهواء MAF") { "%.2f g/s".format(u16(it) / 100.0) },
+                      e(0x11, "الخانق") { pct(it) },
+                      e(0x14, "حساس الأكسجين B1S1") { o2n(it) },
+                      e(0x15, "حساس الأكسجين B1S2") { o2n(it) },
+                      e(0x16, "حساس الأكسجين B1S3") { o2n(it) },
+                      e(0x17, "حساس الأكسجين B1S4") { o2n(it) },
+                      e(0x18, "حساس الأكسجين B2S1") { o2n(it) },
+                      e(0x19, "حساس الأكسجين B2S2") { o2n(it) },
+                      e(0x1A, "حساس الأكسجين B2S3") { o2n(it) },
+                      e(0x1B, "حساس الأكسجين B2S4") { o2n(it) },
+                      e(0x1F, "زمن تشغيل المحرك") { "${u16(it)} s" },
+                      e(0x21, "مسافة مع لمبة العطل") { "${u16(it)} km" },
+                      e(0x22, "ضغط سكة الوقود (نسبي)") { "%.0f kPa".format(u16(it) * 0.079) },
+                      e(0x23, "ضغط سكة الوقود") { "${u16(it) * 10} kPa" },
+                      e(0x2C, "EGR المطلوب") { pct(it) },
+                      e(0x2D, "خطأ EGR") { trim(it) },
+                      e(0x2E, "تطهير EVAP") { pct(it) },
+                      e(0x2F, "مستوى الوقود") { pct(it) },
+                      e(0x30, "مرات التسخين منذ المسح") { "${it[0]}" },
+                      e(0x31, "مسافة منذ مسح الأعطال") { "${u16(it)} km" },
+                      e(0x32, "ضغط بخار EVAP") { "${s16(it) / 4} Pa" },
+                      e(0x33, "الضغط الجوي") { "${it[0]} kPa" },
+                      e(0x34, "أكسجين عريض B1S1") { lam(it) },
+                      e(0x35, "أكسجين عريض B1S2") { lam(it) },
+                      e(0x36, "أكسجين عريض B2S1") { lam(it) },
+                      e(0x37, "أكسجين عريض B2S2") { lam(it) },
+                      e(0x3C, "حرارة الكاتاليست B1S1") { cat(it) },
+                      e(0x3D, "حرارة الكاتاليست B2S1") { cat(it) },
+                      e(0x3E, "حرارة الكاتاليست B1S2") { cat(it) },
+                      e(0x3F, "حرارة الكاتاليست B2S2") { cat(it) },
+                      e(0x42, "جهد البطارية") { "%.2f V".format(u16(it) / 1000.0) },
+                      e(0x43, "الحمل المطلق") { "%.1f %%".format(u16(it) * 100 / 255.0) },
+                      e(0x44, "لامدا المطلوب") { "λ %.3f".format(u16(it) / 32768.0) },
+                      e(0x45, "الخانق النسبي") { pct(it) },
+                      e(0x46, "حرارة الجو") { "${it[0] - 40} °C" },
+                      e(0x47, "الخانق المطلق B") { pct(it) },
+                      e(0x49, "دواسة الوقود D") { pct(it) },
+                      e(0x4A, "دواسة الوقود E") { pct(it) },
+                      e(0x4C, "الخانق المطلوب") { pct(it) },
+                      e(0x4D, "زمن مع لمبة العطل") { "${u16(it)} min" },
+                      e(0x4E, "زمن منذ مسح الأعطال") { "${u16(it)} min" },
+                      e(0x5A, "دواسة الوقود النسبية") { pct(it) },
+                      e(0x5C, "حرارة زيت المحرك") { "${it[0] - 40} °C" },
+                      e(0x5E, "استهلاك الوقود") { "%.2f L/h".format(u16(it) / 20.0) },
+                      // ---- ديزل / DPF / توربو ----
+                      e(0x5D, "توقيت الحقن") { "%.2f °".format(u16(it) / 128.0 - 210) },
+                      e(0x6F, "ضغط مدخل الشاحن التوربيني") { "${it[1]} kPa" },
+                      e(0x70, "ضغط الشحن (مطلوب / فعلي)") { "%.0f / %.0f kPa".format((it[1] * 256 + it[2]) * 0.03125, (it[3] * 256 + it[4]) * 0.03125) },
+                      e(0x73, "ضغط العادم B1") { "%.1f kPa".format((it[1] * 256 + it[2]) * 0.1) },
+                      e(0x78, "حرارة العادم EGT B1 (S1 / S2)") { "%.0f / %.0f °C".format((it[1] * 256 + it[2]) / 10.0 - 40, (it[3] * 256 + it[4]) / 10.0 - 40) },
+                      e(0x7A, "فلتر DPF: فرق الضغط / دخول / خروج") { "%.1f / %.1f / %.1f kPa".format(s16(it.drop(1)) * 0.1, (it[3] * 256 + it[4]) * 0.1, (it[5] * 256 + it[6]) * 0.1) },
+                      e(0x7C, "فلتر DPF: حرارة دخول / خروج") { "%.0f / %.0f °C".format((it[1] * 256 + it[2]) / 10.0 - 40, (it[3] * 256 + it[4]) / 10.0 - 40) },
+                  )
+              }
+          }
+
+          /** Fake ELM327 + car for testing without hardware. Returns raw ELM-style text. */
+          private object Sim {
+              private var req = "7DF"
+              private var coding = "001A2B3C"
+              private val pids = setOf(0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x1F,
+                  0x20, 0x21, 0x2F, 0x31, 0x33, 0x40, 0x42, 0x46, 0x5C,
+                  0x23, 0x2C, 0x34, 0x3C, 0x43, 0x49, 0x4A, 0x5A, 0x5D, 0x5E, 0x60, 0x6F, 0x70, 0x73, 0x78, 0x7A, 0x7C)
+              private val mods = setOf("7E0", "713", "714", "715")
+
+              private fun hx(vararg b: Int) = b.joinToString(" ") { "%02X".format(it and 0xFF) }
+              private fun w(v: Int) = intArrayOf(v shr 8, v and 0xFF)
+
+              fun reply(raw: String): String {
+                  Thread.sleep(25)
+                  val cmd = raw.uppercase().replace(" ", "")
+                  if (cmd.startsWith("AT")) {
+                      if (cmd.startsWith("ATSH")) req = cmd.removePrefix("ATSH")
+                      return when (cmd) { "ATZ" -> "ELM327 v1.5 (SIM)"; "ATDPN" -> "A6"; else -> "OK" }
+                  }
+                  val wave = (Math.sin(System.currentTimeMillis() / 3000.0) + 1) / 2 // 0..1
+                  val inMod = req in mods
+                  if (cmd.length == 4 && cmd.startsWith("01")) {
+                      val pid = cmd.substring(2).toInt(16)
+                      if (pid == 0x00 || pid == 0x20 || pid == 0x40 || pid == 0x60) {
+                          var m = 0L
+                          for (i in 0 until 32) if ((pid + i + 1) in pids) m = m or (1L shl (31 - i))
+                          return "41 %02X ".format(pid) + hx((m shr 24).toInt(), (m shr 16).toInt(), (m shr 8).toInt(), m.toInt())
+                      }
+                      val d: IntArray = when (pid) {
+                          0x04 -> intArrayOf(((20 + wave * 40) * 255 / 100).toInt())
+                          0x05 -> intArrayOf(90 + 40)
+                          0x06 -> intArrayOf(128 + (wave * 6).toInt() - 3)
+                          0x07 -> intArrayOf(130)
+                          0x0B -> intArrayOf((35 + wave * 60).toInt())
+                          0x0C -> w(((850 + wave * 2500) * 4).toInt())
+                          0x0D -> intArrayOf((wave * 90).toInt())
+                          0x0E -> intArrayOf(((10 + wave * 15 + 64) * 2).toInt())
+                          0x0F -> intArrayOf(35 + 40)
+                          0x10 -> w((200 + wave * 1500).toInt())
+                          0x11 -> intArrayOf(((12 + wave * 30) * 255 / 100).toInt())
+                          0x1F -> w(((System.currentTimeMillis() / 1000) % 60000).toInt())
+                          0x21 -> w(0)
+                          0x2F -> intArrayOf(60 * 255 / 100)
+                          0x31 -> w(1234)
+                          0x33 -> intArrayOf(101)
+                          0x42 -> w(14100)
+                          0x46 -> intArrayOf(22 + 40)
+                          0x5C -> intArrayOf(95 + 40)
+                          0x23 -> w((3000 + wave * 9000).toInt())
+                          0x2C -> intArrayOf(((10 + wave * 30) * 255 / 100).toInt())
+                          0x34 -> w(((1.4 + wave * 0.5) * 32768).toInt()) + intArrayOf(128, 0)
+                          0x3C -> w(((280 + wave * 150 + 40) * 10).toInt())
+                          0x43 -> w(((25 + wave * 55) * 255 / 100).toInt())
+                          0x49, 0x4A, 0x5A -> intArrayOf(((5 + wave * 40) * 255 / 100).toInt())
+                          0x5D -> w(((-6 + wave * 14 + 210) * 128).toInt())
+                          0x5E -> w(((1.2 + wave * 12) * 20).toInt())
+                          0x6F -> intArrayOf(1, 101, 0)
+                          0x70 -> intArrayOf(1) + w(((100 + wave * 120) * 32).toInt()) + w(((98 + wave * 118) * 32).toInt())
+                          0x73 -> intArrayOf(1) + w(((101 + wave * 30) * 10).toInt())
+                          0x78 -> intArrayOf(1) + w(((250 + wave * 350 + 40) * 10).toInt()) + w(((300 + wave * 330 + 40) * 10).toInt())
+                          0x7A -> intArrayOf(1) + w(((1.5 + wave * 6) * 10).toInt()) + w(1100) + w(1050)
+                          0x7C -> intArrayOf(1) + w(((290 + wave * 250 + 40) * 10).toInt()) + w(((300 + wave * 240 + 40) * 10).toInt())
+                          else -> return "NO DATA"
+                      }
+                      return "41 %02X ".format(pid) + hx(*d)
+                  }
+                  return when {
+                      cmd == "0902" -> "014\r0: 49 02 01 53 49 4D\r1: 30 30 54 49 47 55 41\r2: 4E 30 30 30 30 30 31"
+                      cmd == "03" -> "43 02 01 33 03 00 00"
+                      cmd == "04" -> "44"
+                      cmd == "3E00" -> if (inMod) "7E 00" else "NO DATA"
+                      cmd == "1902FF" -> if (!inMod) "NO DATA" else if (req == "713") "59 02 FF 40 35 00 2F" else "59 02 FF"
+                      cmd == "1800FF00" -> if (inMod) "7F 18 11" else "NO DATA"
+                      cmd == "14FFFFFF" -> if (inMod) "54" else "NO DATA"
+                      cmd == "220600" -> if (inMod) "62 06 00 " + coding.chunked(2).joinToString(" ") else "NO DATA"
+                              cmd == "1003" -> if (inMod) "50 03 00 32 01 F4" else "NO DATA"
+                              cmd.startsWith("2E0600") -> if (inMod) { coding = cmd.substring(6); "6E 06 00" } else "NO DATA"
+                              cmd.startsWith("2E") && cmd.length >= 6 -> if (inMod) "6E " + cmd.substring(2, 6).chunked(2).joinToString(" ") else "NO DATA"
+                              cmd.startsWith("31") && cmd.length >= 8 -> if (inMod) "71 " + cmd.substring(2, 8).chunked(2).joinToString(" ") else "NO DATA"
+                      inMod && cmd.length == 6 && cmd.startsWith("22F1") && cmd.substring(4) in listOf("87", "89", "8C") ->
+                          "62 F1 ${cmd.substring(4)} 53 49 4D 31"
+                      else -> "NO DATA"
+                  }
+              }
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/bg_handle.xml" <<'END_OF_FILE'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#D5DFE8" />
+              <corners android:radius="2dp" />
+          </shape>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/bg_pill.xml" <<'END_OF_FILE'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#66B8C6D6" />
+              <stroke android:width="1dp" android:color="#8FFFFFFF" />
+              <corners android:radius="28dp" />
+          </shape>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/bg_sheet_top.xml" <<'END_OF_FILE'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFFFFF" />
+              <corners android:topLeftRadius="28dp" android:topRightRadius="28dp" />
+          </shape>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/bg_sky.xml" <<'END_OF_FILE'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient android:angle="270" android:startColor="#A6D6FF" android:endColor="#F2F8FF" />
+          </shape>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_bt.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M17.71,7.71L12,2h-1v7.59L6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 11,14.41V22h1l5.71,-5.71 -4.3,-4.29 4.3,-4.29zM13,5.83l1.88,1.88L13,9.59V5.83zM14.88,16.29L13,18.17v-3.76l1.88,1.88z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_build.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M22.7,19l-9.1,-9.1c0.9,-2.3 0.4,-5 -1.5,-6.9 -2,-2 -5,-2.4 -7.4,-1.3L9,6 6,9 1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1c1.9,1.9 4.6,2.4 6.9,1.5l9.1,9.1c0.4,0.4 1,0.4 1.4,0l2.3,-2.3c0.5,-0.4 0.5,-1.1 0.1,-1.4z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_code.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M9.4,16.6L4.8,12l4.6,-4.6L8,6l-6,6 6,6 1.4,-1.4zM14.6,16.6l4.6,-4.6 -4.6,-4.6L16,6l6,6 -6,6 -1.4,-1.4z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_delete.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_info.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_list.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_report.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M14,2H6c-1.1,0 -1.99,0.9 -1.99,2L4,20c0,1.1 0.89,2 1.99,2H18c1.1,0 2,-0.9 2,-2V8l-6,-6zM16,18H8v-2h8v2zM16,14H8v-2h8v2zM13,9V3.5L18.5,9H13z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_search.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_speed.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M20.38,8.57l-1.23,1.85a8,8 0 0,1 -0.22,7.58H5.07A8,8 0 0,1 15.58,6.85l1.85,-1.23A10,10 0 0,0 3.35,19a2,2 0 0,0 1.72,1h13.85a2,2 0 0,0 1.74,-1 10,10 0 0,0 -0.27,-10.44zM10.59,15.41a2,2 0 0,0 2.83,0l5.66,-8.49 -8.49,5.66a2,2 0 0,0 0,2.83z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_warning.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M1,21h22L12,2L1,21zM13,18h-2v-2h2v2zM13,14h-2v-4h2v4z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/bg_circle.xml" <<'END_OF_FILE'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+              <solid android:color="#FFFFFF" />
+          </shape>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_gear.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_link.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="40dp" android:height="40dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M0,12a12,12 0 1,0 24,0a12,12 0 1,0 -24,0" />
+              <group android:scaleX="0.6" android:scaleY="0.6" android:pivotX="12" android:pivotY="12">
+                  <path android:fillColor="#9DB6CC" android:pathData="M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4V7H7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9H7c-1.71,0 -3.1,-1.39 -3.1,-3.1zM8,13h8v-2H8v2zM17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4V17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z" />
+              </group>
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_arrow_down.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="16dp" android:viewportWidth="24" android:viewportHeight="16">
+              <path android:fillColor="#3D9BFF" android:pathData="M1,1L23,1L12,15Z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_illus.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="200dp" android:height="130dp" android:viewportWidth="200" android:viewportHeight="130">
+              <path android:fillColor="#99FFFFFF" android:pathData="M38,80a20,20 0 0,1 36,-12a26,26 0 0,1 50,4a17,17 0 0,1 6,33H48a17,17 0 0,1 -10,-25z" />
+              <path android:fillColor="#B7D9FA" android:pathData="M126,104L150,126" android:strokeColor="#B7D9FA" android:strokeWidth="9" android:strokeLineCap="round" />
+              <path android:fillColor="#3D9BFF" android:pathData="M62,70a38,38 0 1,0 76,0a38,38 0 1,0 -76,0" />
+              <path android:fillColor="#66FFFFFF" android:pathData="M74,58a28,28 0 0,1 22,-16a24,24 0 0,0 -22,16z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/java/com/example/tiguanobd"
+          cat > "TiguanObd/app/src/main/java/com/example/tiguanobd/Features.kt" <<'END_OF_FILE'
+          package com.example.tiguanobd
+
+          data class Feature(val cat: String, val name: String, val hint: String)
+
+          /** Customisation features. Their position inside the long coding differs per module and software
+           *  version, so the user supplies byte/bit (saved per module) from a trusted coding guide. */
+          object Features {
+              val ALL = listOf(
+                  Feature("الأنوار", "الأنوار النهارية (DRL)", "09"),
+                  Feature("الأنوار", "إضاءة مغادرة/عودة المنزل", "09"),
+                  Feature("الأنوار", "إشارات الانعطاف (وميض الممر)", "09"),
+                  Feature("الأبواب والنوافذ", "فتح/إغلاق النوافذ والسقف بالريموت", "09"),
+                  Feature("الأبواب والنوافذ", "قفل الأبواب تلقائياً أثناء السير", "09"),
+                  Feature("لوحة القيادة", "حركة العدادات عند التشغيل", "17"),
+                  Feature("لوحة القيادة", "عرض حرارة الزيت", "17"),
+                  Feature("لوحة القيادة", "عرض كمية الوقود بدقة", "17"),
+                  Feature("الأصوات", "تنبيه حزام الأمان", "17"),
+                  Feature("الأصوات", "صوت تأكيد القفل", "09"),
+              )
+
+              private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16) }
+
+              fun bitOf(hex: String, byteIdx: Int, bit: Int): Boolean? {
+                  val b = bytes(hex)
+                  if (byteIdx !in b.indices || bit !in 0..7) return null
+                  return (b[byteIdx] shr bit) and 1 == 1
+              }
+
+              fun withBit(hex: String, byteIdx: Int, bit: Int, on: Boolean): String? {
+                  val b = bytes(hex).toMutableList()
+                  if (byteIdx !in b.indices || bit !in 0..7) return null
+                  b[byteIdx] = if (on) b[byteIdx] or (1 shl bit) else b[byteIdx] and (1 shl bit).inv()
+                  return b.joinToString("") { "%02X".format(it) }
+              }
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_tune.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#2F8BFF" android:pathData="M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/java/com/example/tiguanobd"
+          cat > "TiguanObd/app/src/main/java/com/example/tiguanobd/Service.kt" <<'END_OF_FILE'
+          package com.example.tiguanobd
+
+          data class ServiceTool(val name: String, val hint: String, val warn: String)
+
+          /** Service functions. The exact UDS requests differ per module/software, so the user enters them
+           *  (from a trusted service manual); programming/flash/reset services are blocked. */
+          object Service {
+              private val BLOCKED = setOf(0x11, 0x27, 0x28, 0x34, 0x35, 0x36, 0x37, 0x38, 0x85)
+
+              val ALL = listOf(
+                  ServiceTool("فتح فرامل اليد الإلكترونية (EPB) للصيانة", "53",
+                      "لتغيير تيل الفرامل الخلفية. السيارة واقفة على أرض مستوية ومثبّتة بالعجلات، والإشعال شغّال. لا تقد السيارة قبل تنفيذ «إغلاق وضع صيانة EPB»."),
+                  ServiceTool("إغلاق وضع صيانة EPB", "53",
+                      "يعيد الفرامل لوضعها الطبيعي بعد تغيير التيل. تأكد من عمل الفرامل قبل القيادة."),
+                  ServiceTool("تسجيل بطارية جديدة", "61",
+                      "يعرّف كمبيوتر السيارة على البطارية بعد استبدالها. أدخل مواصفات البطارية الصحيحة فقط."),
+                  ServiceTool("تصفير مؤشر الصيانة (زيت/فحص دوري)", "17",
+                      "يصفّر العداد بعد تغيير الزيت أو الفحص الدوري. نفّذه بعد إتمام الصيانة فعلاً."),
+              )
+
+              /** One UDS request per line, hex only. Returns null if anything is invalid or blocked. */
+              fun parse(text: String): List<String>? {
+                  val out = text.lines().map { it.replace(" ", "").uppercase() }.filter { it.isNotEmpty() }
+                  if (out.isEmpty()) return null
+                  for (l in out) {
+                      if (l.length < 2 || l.length % 2 != 0 || !l.all { it in '0'..'9' || it in 'A'..'F' }) return null
+                      if (l.substring(0, 2).toInt(16) in BLOCKED) return null
+                  }
+                  return out
+              }
+          }
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_launcher_bg.xml" <<'END_OF_FILE'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient android:angle="270" android:startColor="#4DA3FF" android:endColor="#1E6FE0" />
+          </shape>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/drawable"
+          cat > "TiguanObd/app/src/main/res/drawable/ic_launcher_fg.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:fillColor="#00000000"
+                  android:pathData="M35.62,76.38A26,26 0 1,1 72.38,76.38" />
+              <path android:strokeColor="#FF8A3D" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"
+                  android:pathData="M54,58L66,42" />
+              <path android:fillColor="#FFFFFF" android:pathData="M54,58m-4.5,0a4.5,4.5 0 1,1 9,0a4.5,4.5 0 1,1 -9,0" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/mipmap-anydpi-v26"
+          cat > "TiguanObd/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" <<'END_OF_FILE'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_fg" />
+          </adaptive-icon>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/mipmap-anydpi"
+          cat > "TiguanObd/app/src/main/res/mipmap-anydpi/ic_launcher.xml" <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#2F8BFF" android:pathData="M24,0H84A24,24 0 0 1 108,24V84A24,24 0 0 1 84,108H24A24,24 0 0 1 0,84V24A24,24 0 0 1 24,0Z" />
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:fillColor="#00000000"
+                  android:pathData="M35.62,76.38A26,26 0 1,1 72.38,76.38" />
+              <path android:strokeColor="#FF8A3D" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"
+                  android:pathData="M54,58L66,42" />
+              <path android:fillColor="#FFFFFF" android:pathData="M54,58m-4.5,0a4.5,4.5 0 1,1 9,0a4.5,4.5 0 1,1 -9,0" />
+          </vector>
+          END_OF_FILE
+          mkdir -p "TiguanObd/app/src/main/res/layout"
+          cat > "TiguanObd/app/src/main/res/layout/activity_main.xml" <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:background="@drawable/bg_sky">
+
+          <ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+          <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:orientation="horizontal" android:gravity="center_vertical"
+                  android:layoutDirection="ltr" android:paddingStart="22dp" android:paddingEnd="22dp" android:paddingTop="40dp">
+                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="سكانير تيغوان" android:fontFamily="sans-serif-light" android:textColor="#0E1A24" android:textSize="38sp" />
+                  <ImageView android:id="@+id/btIcon" android:layout_width="30dp" android:layout_height="30dp"
+                      android:layout_marginStart="8dp" android:src="@drawable/ic_bt" android:contentDescription="bluetooth" />
+          <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+          <ImageView android:id="@+id/btnSettings" android:layout_width="52dp" android:layout_height="52dp"
+              android:background="@drawable/bg_circle" android:padding="14dp" android:src="@drawable/ic_gear"
+              android:contentDescription="settings" android:clickable="true" android:focusable="true" />
+              </LinearLayout>
+
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:orientation="horizontal" android:gravity="center_vertical"
+                  android:layoutDirection="ltr" android:paddingStart="22dp" android:paddingEnd="22dp" android:paddingTop="14dp">
+                  <TextView android:id="@+id/pill" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:background="@drawable/bg_pill" android:drawableEnd="@drawable/ic_link" android:drawablePadding="22dp" android:text="غير متصل" android:textColor="#4B6478"
+                      android:textSize="15sp" android:paddingStart="22dp" android:paddingEnd="8dp"
+                      android:paddingTop="6dp" android:paddingBottom="6dp" android:clickable="true" android:focusable="true" />
+                  <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:orientation="vertical" android:layout_marginStart="16dp">
+                      <TextView android:id="@+id/vinText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:text="VIN: --" android:textColor="#0E1A24" android:textSize="15sp" android:textStyle="bold" />
+                      <TextView android:id="@+id/protoText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:text="PROTOCOL: --" android:textColor="#0E1A24" android:textSize="15sp" android:textStyle="bold" />
+                  </LinearLayout>
+              </LinearLayout>
+
+              <TextView android:id="@+id/statusLine" android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:paddingStart="22dp" android:paddingEnd="22dp" android:paddingTop="10dp"
+                  android:text="اضغط «غير متصل» لاختيار المحوّل أو وضع المحاكاة." android:textColor="#335066" android:textSize="13sp" />
+          <ImageView android:layout_width="match_parent" android:layout_height="130dp" android:src="@drawable/ic_illus" android:contentDescription="illustration" />
+
+              <View android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                  <FrameLayout android:layout_width="match_parent" android:layout_height="40dp" android:background="@drawable/bg_sheet_top">
+                      <ImageView android:layout_width="24dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/ic_arrow_down" />
+                  </FrameLayout>
+                  <GridLayout android:id="@+id/tiles" android:layout_width="match_parent" android:layout_height="wrap_content"
+                      android:columnCount="3" android:background="#E3EAF0" />
+              </LinearLayout>
+          </LinearLayout>
+          </ScrollView>
+
+          <LinearLayout android:id="@+id/dashboard" android:visibility="gone" android:orientation="vertical"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:background="#05090C" android:clickable="true" android:focusable="true">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="16dp" android:paddingEnd="8dp">
+                  <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                      android:text="لوحة القيادة" android:textColor="#93A4B1" android:textSize="14sp" />
+                  <Button android:id="@+id/btnCloseDash" style="@style/Widget.Material3.Button.TextButton"
+                      android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="إغلاق ✕" />
+              </LinearLayout>
+              <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                      <LinearLayout android:id="@+id/bigRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:orientation="horizontal" android:padding="4dp" android:layoutDirection="ltr" />
+                      <GridLayout android:id="@+id/smallGrid" android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:columnCount="3" android:padding="4dp" android:layoutDirection="ltr" />
+                      <TextView android:id="@+id/extra" android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:textColor="#93A4B1" android:padding="12dp" />
+                  </LinearLayout>
+              </ScrollView>
+          </LinearLayout>
+          </FrameLayout>
+          END_OF_FILE
+          cat > "TiguanObd/build.gradle.kts" <<'END_OF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          END_OF_FILE
+          cat > "TiguanObd/gradle.properties" <<'END_OF_FILE'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          END_OF_FILE
+          cat > "TiguanObd/settings.gradle.kts" <<'END_OF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "TiguanObd"
+          include(":app")
+          END_OF_FILE
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Accept Android SDK licenses (SDK is preinstalled on ubuntu-latest)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Build debug APK
+        working-directory: TiguanObd
+        run: |
+          gradle assembleDebug --console=plain > build.log 2>&1 || {
+            echo "=== COMPILE ERRORS ==="
+            grep -E "^e: " build.log | head -40
+            echo "=== WHAT WENT WRONG ==="
+            grep -A6 "What went wrong" build.log | head -30
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TiguanObd-debug-apk
+          path: TiguanObd/app/build/outputs/apk/debug/app-debug.apk
