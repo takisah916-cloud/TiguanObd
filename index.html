@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tiguan OBD – معاينة</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;700&display=swap">
+<style>
+:root{
+  --sky1:#a6d6ff;--sky2:#f2f8ff;--sheet:#ffffff;--ink:#0e1a24;--muted:#4b6478;--line:#e3eaf0;
+  --tile:#ffffff;--tile-ink:#1e2b36;--blue:#2f8bff;--pill:rgba(255,255,255,.6);--pill-line:#cfe3f5;
+  --bar:#d5dee5;--warn:#b4540a;--accent:#0b5fd6;--card:#f8fafb;
+  color-scheme:light;box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --sky1:#12385c;--sky2:#0b1520;--sheet:#14202c;--ink:#e6edf2;--muted:#93a4b1;--line:#223344;
+  --tile:#14202c;--tile-ink:#e6edf2;--blue:#5aa2ff;--pill:rgba(255,255,255,.12);--pill-line:#2a4157;
+  --bar:#26343f;--warn:#f0a35e;--accent:#5aa2ff;--card:#18232d;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --sky1:#12385c;--sky2:#0b1520;--sheet:#14202c;--ink:#e6edf2;--muted:#93a4b1;--line:#223344;
+  --tile:#14202c;--tile-ink:#e6edf2;--blue:#5aa2ff;--pill:rgba(255,255,255,.12);--pill-line:#2a4157;
+  --bar:#26343f;--warn:#f0a35e;--accent:#5aa2ff;--card:#18232d;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px);min-height:100%}
+body{margin:0;min-height:100vh;color:var(--ink);background:var(--sky2) linear-gradient(180deg,var(--sky1),var(--sky2) 60%) no-repeat;
+  font:400 16px/1.6 "IBM Plex Sans Arabic",system-ui,"Segoe UI",Tahoma,sans-serif}
+main{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:8px;padding:34px 22px 0}
+h1{margin:0;font-size:32px;font-weight:300;letter-spacing:.2px}
+#bt{width:28px;height:28px;fill:#9db0c0}
+#bt.on{fill:var(--blue)}
+.linkrow{display:flex;align-items:center;gap:16px;padding:14px 22px 0}
+.pill{font:inherit;font-size:15px;color:var(--muted);background:var(--pill);border:1px solid var(--pill-line);border-radius:28px;padding:10px 22px;min-height:44px;cursor:pointer}
+.pill.on{color:var(--accent);font-weight:700}
+.meta{display:flex;flex-direction:column;font-weight:700;font-size:15px;direction:ltr;text-align:left}
+.stat{margin:8px 22px 0;color:var(--muted);font-size:13px;min-height:21px}
+.car{width:100%;height:auto;max-height:200px;margin:6px 0 0}
+.sheet{margin-top:auto;background:var(--sheet);border-radius:28px 28px 0 0;overflow:hidden}
+.handle{height:28px;display:flex;align-items:center;justify-content:center}
+.handle i{width:40px;height:4px;border-radius:2px;background:var(--line)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border-top:1px solid var(--line)}
+.tile{font:inherit;color:var(--tile-ink);background:var(--tile);border:0;border-radius:0;min-height:116px;padding:14px 6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;font-size:13px;line-height:1.35}
+.tile svg{width:46px;height:46px;fill:var(--blue)}
+.tile.off{opacity:.45}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(5,15,25,.5);display:flex;align-items:flex-end;justify-content:center}
+.modal[hidden]{display:none}
+.mbox{background:var(--sheet);color:var(--ink);width:100%;max-width:480px;border-radius:22px 22px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));max-height:80vh;overflow:auto}
+.mbox h2{margin:0 0 6px;font-size:17px}
+.mbox pre{white-space:pre-wrap;word-break:break-word;font:inherit;font-size:15px;margin:8px 0 12px}
+.mlist button,.mbtn button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;cursor:pointer}
+.mlist button{display:block;width:100%;text-align:start;margin-bottom:8px}
+.mbtn{display:flex;gap:8px;justify-content:flex-start}
+.mbtn button.p{background:var(--blue);border-color:var(--blue);color:#06121f;font-weight:700}
+
+:root{--gface:#ffffff;--gbez:#c3ced6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--gface:#0d151b;--gbez:#33444f}}
+:root[data-theme="dark"]{--gface:#0d151b;--gbez:#33444f}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:8px 6px;margin-top:8px}
+.g{text-align:center}
+.g svg{width:100%;height:auto;display:block}
+.bez{fill:var(--gbez)}.face{fill:var(--gface)}
+.trk{fill:none;stroke:var(--bar);stroke-width:5}
+.red{fill:none;stroke:var(--warn);stroke-width:5;opacity:.45}
+.arc{fill:none;stroke:var(--accent);stroke-width:5}
+.tk{stroke:var(--muted);stroke-width:.8}
+.nd{stroke:var(--warn);stroke-width:2;stroke-linecap:round;transform-origin:50px 54px;transform:rotate(-135deg);transition:transform .35s}
+.hub{fill:var(--ink)}
+.val{fill:var(--ink);font:700 12px "IBM Plex Sans Arabic",system-ui,sans-serif;text-anchor:middle}
+.unit,.mm{fill:var(--muted);font:400 6.5px "IBM Plex Sans Arabic",system-ui,sans-serif;text-anchor:middle}
+.gn{font-size:13px;line-height:1.3;margin-top:-4px}
+@media (prefers-reduced-motion:reduce){.nd{transition:none}}
+
+.nd{fill:#ff5a1f;stroke:none;transform-origin:50px 52px;transition:transform .5s cubic-bezier(.25,1.2,.5,1)}
+.tk{stroke:#9fb0bc;stroke-width:.45}.tk.mj{stroke:#eef3f6;stroke-width:1}
+.sn{fill:#dfe7ec;font:500 5.4px "IBM Plex Sans Arabic",system-ui,sans-serif;text-anchor:middle}
+.val{fill:#ffb84d;font:700 8.5px "IBM Plex Sans Arabic",system-ui,sans-serif;text-anchor:middle}
+.unit{fill:#8fa0ac;font:400 4.8px "IBM Plex Sans Arabic",system-ui,sans-serif;text-anchor:middle}
+.gauges{gap:10px 8px}
+
+.dash{position:fixed;inset:0;z-index:50;background:#05090c;color:#e6edf2;overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 6px) 10px calc(env(safe-area-inset-bottom,0px) + 10px)}
+.dash .dtop{display:flex;justify-content:space-between;align-items:center;color:#93a4b1;font-size:14px;padding:2px 4px}
+.dash .dtop button{font:inherit;font-size:14px;color:#e6edf2;background:transparent;border:1px solid #33444f;border-radius:10px;padding:8px 14px;min-height:40px;cursor:pointer}
+.dash .big,.dash .small{direction:ltr;display:grid;gap:6px 4px}
+.dash .big{grid-template-columns:1fr 1fr;margin-top:4px}
+.dash .small{grid-template-columns:repeat(3,1fr);margin-top:8px}
+.dash .gn{color:#e6edf2}
+.dash .big .gn{font-size:15px;font-weight:700}
+.dash .small .gn{font-size:11.5px}
+
+</style>
+</head>
+<body>
+<main>
+  <header class="top"><h1>Tiguan OBD</h1>
+    <svg id="bt" viewBox="0 0 24 24" aria-label="bluetooth"><path d="M17.71,7.71L12,2h-1v7.59L6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 11,14.41V22h1l5.71,-5.71 -4.3,-4.29 4.3,-4.29zM13,5.83l1.88,1.88L13,9.59V5.83zM14.88,16.29L13,18.17v-3.76l1.88,1.88z"/></svg></header>
+  <div class="linkrow">
+    <button class="pill" id="pill">غير متصل</button>
+    <div class="meta"><span id="vin">VIN: --</span><span id="proto">PROTOCOL: --</span></div>
+  </div>
+  <p class="stat" id="stat">اضغط «غير متصل» لاختيار وضع المحاكاة.</p>
+  <svg class="car" viewBox="0 0 300 130" role="img" aria-label="سيارة من الأعلى">
+    <defs><linearGradient id="cb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c3ccd4"/></linearGradient></defs>
+    <ellipse cx="150" cy="104" rx="118" ry="9" fill="#2b4a6a" opacity=".16"/>
+    <rect x="62" y="22" width="24" height="12" rx="4" fill="#222b33"/><rect x="62" y="96" width="24" height="12" rx="4" fill="#222b33"/>
+    <rect x="214" y="22" width="24" height="12" rx="4" fill="#222b33"/><rect x="214" y="96" width="24" height="12" rx="4" fill="#222b33"/>
+    <rect x="22" y="30" width="256" height="70" rx="34" fill="url(#cb)" stroke="#a9b4be" stroke-width="2"/>
+    <rect x="100" y="37" width="108" height="56" rx="16" fill="#1f2a33"/>
+    <rect x="122" y="44" width="64" height="42" rx="10" fill="#f3f6f8"/>
+    <rect x="26" y="42" width="12" height="9" rx="4" fill="#ffe9a8"/><rect x="26" y="79" width="12" height="9" rx="4" fill="#ffe9a8"/>
+    <rect x="262" y="42" width="12" height="9" rx="4" fill="#e0443a"/><rect x="262" y="79" width="12" height="9" rx="4" fill="#e0443a"/>
+  </svg>
+  <section class="sheet"><div class="handle"><i></i></div><div class="tiles" id="tiles"></div></section>
+</main>
+<div class="modal" id="modal" hidden><div class="mbox" role="dialog" aria-modal="true">
+  <h2 id="mt"></h2><pre id="mb"></pre><div class="mlist" id="ml"></div>
+  <div class="mbtn"><button id="mx" class="p">إغلاق</button><button id="mc">نسخ</button><button id="me" hidden></button></div>
+</div></div>
+<script>
+(function(){
+  var $=function(s){return document.querySelector(s)};
+  var ICON={"warning": "M1,21h22L12,2L1,21zM13,18h-2v-2h2v2zM13,14h-2v-4h2v4z", "speed": "M20.38,8.57l-1.23,1.85a8,8 0 0,1 -0.22,7.58H5.07A8,8 0 0,1 15.58,6.85l1.85,-1.23A10,10 0 0,0 3.35,19a2,2 0 0,0 1.72,1h13.85a2,2 0 0,0 1.74,-1 10,10 0 0,0 -0.27,-10.44zM10.59,15.41a2,2 0 0,0 2.83,0l5.66,-8.49 -8.49,5.66a2,2 0 0,0 0,2.83z", "report": "M14,2H6c-1.1,0 -1.99,0.9 -1.99,2L4,20c0,1.1 0.89,2 1.99,2H18c1.1,0 2,-0.9 2,-2V8l-6,-6zM16,18H8v-2h8v2zM16,14H8v-2h8v2zM13,9V3.5L18.5,9H13z", "info": "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z", "list": "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z", "delete": "M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z", "search": "M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z", "build": "M22.7,19l-9.1,-9.1c0.9,-2.3 0.4,-5 -1.5,-6.9 -2,-2 -5,-2.4 -7.4,-1.3L9,6 6,9 1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1c1.9,1.9 4.6,2.4 6.9,1.5l9.1,9.1c0.4,0.4 1,0.4 1.4,0l2.3,-2.3c0.5,-0.4 0.5,-1.1 0.1,-1.4z", "code": "M9.4,16.6L4.8,12l4.6,-4.6L8,6l-6,6 6,6 1.4,-1.4zM14.6,16.6l4.6,-4.6 -4.6,-4.6L16,6l6,6 -6,6 -1.4,-1.4z", "bt": "M17.71,7.71L12,2h-1v7.59L6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 11,14.41V22h1l5.71,-5.71 -4.3,-4.29 4.3,-4.29zM13,5.83l1.88,1.88L13,9.59V5.83zM14.88,16.29L13,18.17v-3.76l1.88,1.88z"};
+  var conn=false,liveT=null,mods=[],sel=null;
+  var wave=function(){return (Math.sin(Date.now()/3000)+1)/2};
+  var PIDS=[
+    ['04','حمل المحرك','%',0,100,function(w){return 20+w*50},1],
+    ['05','حرارة المبرد','°C',0,130,function(w){return 88+w*4},0],
+    ['0B','ضغط الشحن MAP (مطلق)','kPa',0,255,function(w){return 100+w*120},0],
+    ['0C','دوران المحرك','rpm',0,5000,function(w){return 800+w*2200},0],
+    ['0D','السرعة','km/h',0,200,function(w){return w*90},0],
+    ['0F','حرارة الهواء الداخل','°C',-40,100,function(w){return 35+w*20},0],
+    ['10','تدفق الهواء MAF','g/s',0,150,function(w){return 8+w*60},1],
+    ['1F','زمن تشغيل المحرك','s',0,65535,function(w){return (Date.now()/1000)%60000},0],
+    ['21','مسافة مع لمبة العطل','km',0,65535,function(w){return 0},0],
+    ['23','ضغط سكة الحقن','kPa',0,200000,function(w){return 30000+w*90000},0],
+    ['2C','EGR المطلوب','%',0,100,function(w){return 10+w*30},1],
+    ['2D','خطأ EGR','%',-100,100,function(w){return w*2-1},1],
+    ['30','مرات التسخين منذ المسح','',0,255,function(w){return 42},0],
+    ['31','مسافة منذ مسح الأعطال','km',0,65535,function(w){return 1234},0],
+    ['33','الضغط الجوي','kPa',0,255,function(w){return 101},0],
+    ['34','أكسجين عريض B1S1','λ',0.5,2,function(w){return 1.4+w*0.5},3],
+    ['3C','حرارة المحفز DOC B1S1','°C',-40,900,function(w){return 280+w*150},0],
+    ['42','جهد البطارية','V',9,16,function(w){return 14.1},2],
+    ['43','الحمل المطلق','%',0,100,function(w){return 25+w*55},1],
+    ['44','لامدا المطلوب','λ',0.5,2,function(w){return 1.4+w*0.3},3],
+    ['46','حرارة الجو','°C',-40,60,function(w){return 22},0],
+    ['49','دواسة الوقود D','%',0,100,function(w){return 5+w*40},1],
+    ['4A','دواسة الوقود E','%',0,100,function(w){return 5+w*40},1],
+    ['4C','قلاب السحب المطلوب','%',0,100,function(w){return 20+w*60},1],
+    ['4D','زمن مع لمبة العطل','min',0,65535,function(w){return 0},0],
+    ['4E','زمن منذ مسح الأعطال','min',0,65535,function(w){return 1840},0],
+    ['5A','دواسة الوقود النسبية','%',0,100,function(w){return 4+w*38},1],
+    ['5C','حرارة زيت المحرك','°C',0,150,function(w){return 95+w*5},0],
+    ['5D','توقيت الحقن','°',-20,20,function(w){return -6+w*14},2],
+    ['5E','استهلاك الوقود','L/h',0,100,function(w){return 1.2+w*12},2],
+    ['6F','ضغط مدخل الشاحن','kPa',0,255,function(w){return 101},0],
+    ['70','ضغط الشحن المطلوب','kPa',0,255,function(w){return 100+w*120},0],
+    ['71','ضغط الشحن الفعلي','kPa',0,255,function(w){return 98+w*118},0],
+    ['73','ضغط العادم B1','kPa',0,300,function(w){return 101+w*30},1],
+    ['78','حرارة العادم EGT B1 S1','°C',-40,900,function(w){return 250+w*350},0],
+    ['79','حرارة العادم EGT B1 S2','°C',-40,900,function(w){return 300+w*330},0],
+    ['7A','فلتر DPF: فرق الضغط','kPa',0,40,function(w){return 1.5+w*6},1],
+    ['7B','فلتر DPF: حرارة الدخول','°C',-40,900,function(w){return 290+w*250},0],
+    ['7C','فلتر DPF: حرارة الخروج','°C',-40,900,function(w){return 300+w*240},0]
+  ];
+  PIDS.sort(function(a,b){return parseInt(a[0],16)-parseInt(b[0],16)});
+  var MODS=[
+    {n:'01 المحرك',d:['P0133','P0300'],c:'001A2B3C'},
+    {n:'03 ABS',d:['C0035-00  حالة 2F'],c:'001A2B3C'},
+    {n:'17 لوحة العدادات',d:[],c:'001A2B3C'},
+    {n:'15 الوسائد الهوائية',d:[],c:'001A2B3C'}
+  ];
+  var CX=50,CY=52,R=36;
+  function pt(f,r){var a=(-135+270*f)*Math.PI/180;return [CX+r*Math.sin(a),CY-r*Math.cos(a)]}
+  function arc(f0,f1,r){var a=pt(f0,r),b=pt(f1,r);return 'M'+a[0].toFixed(2)+' '+a[1].toFixed(2)+'A'+r+' '+r+' 0 '+((f1-f0)*270>180?1:0)+' 1 '+b[0].toFixed(2)+' '+b[1].toFixed(2)}
+  function frac(p,v){return Math.max(0,Math.min(1,(v-p[3])/(p[4]-p[3])))}
+  function sf(n){return Math.abs(n)>=1000?(Math.round(n/100)/10)+'k':n}
+  function nl(v,rg){return sf(rg>=20?Math.round(v):(rg>=2?+v.toFixed(1):+v.toFixed(2)))}
+  var DEFS='<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'+
+    '<linearGradient id="gBez" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6f9fb"/><stop offset=".42" stop-color="#8b98a2"/><stop offset=".58" stop-color="#dbe2e7"/><stop offset="1" stop-color="#58656f"/></linearGradient>'+
+    '<linearGradient id="gRing" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#aab5bd"/><stop offset="1" stop-color="#232b31"/></linearGradient>'+
+    '<radialGradient id="gFace" cx=".5" cy=".38" r=".72"><stop offset="0" stop-color="#27333c"/><stop offset="1" stop-color="#070b0e"/></radialGradient>'+
+    '<linearGradient id="gGlass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'+
+    '<radialGradient id="gHub" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#eef2f5"/><stop offset="1" stop-color="#46515a"/></radialGradient>'+
+    '<filter id="gSh" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx=".8" dy="1.3" stdDeviation=".9" flood-color="#000" flood-opacity=".65"/></filter>'+
+    '</defs></svg>';
+  function gauge(p){
+    var k='',i,f,a,b,rg=p[4]-p[3];
+    for(i=0;i<=20;i++){f=i/20;var mj=i%4===0;a=pt(f,41);b=pt(f,mj?34.5:38);
+      k+='<line class="tk'+(mj?' mj':'')+'" x1="'+a[0].toFixed(1)+'" y1="'+a[1].toFixed(1)+'" x2="'+b[0].toFixed(1)+'" y2="'+b[1].toFixed(1)+'"/>'}
+    for(i=0;i<=5;i++){f=i/5;a=pt(f,27);
+      k+='<text class="sn" x="'+a[0].toFixed(1)+'" y="'+a[1].toFixed(1)+'" dominant-baseline="central">'+nl(p[3]+f*rg,rg)+'</text>'}
+    return '<div class="g"><svg viewBox="0 0 100 100" role="img" aria-label="'+p[1]+'">'+
+      '<circle cx="50" cy="52" r="49.5" fill="url(#gBez)"/><circle cx="50" cy="52" r="47" fill="url(#gRing)"/>'+
+      '<circle cx="50" cy="52" r="45.5" fill="url(#gFace)"/>'+
+      '<path d="'+arc(0.85,1,43.2)+'" fill="none" stroke="#e0301e" stroke-width="1.8"/>'+k+
+      '<text class="val" x="50" y="71"></text><text class="unit" x="50" y="77.5">'+p[2]+'</text>'+
+      '<polygon class="nd" filter="url(#gSh)" points="50,19 51.7,52 50,61 48.3,52"/>'+
+      '<circle cx="50" cy="52" r="4" fill="url(#gHub)" stroke="#2a343b" stroke-width=".5"/>'+
+      '<path d="M10.5 43 A41 41 0 0 1 89.5 43 Q50 29 10.5 43Z" fill="url(#gGlass)"/></svg>'+
+      '<div class="gn">'+p[1]+'</div></div>'}
+  function fmt(p,w){return p[5](w).toFixed(p[6])+' '+p[2]}
+  function stat(t){$('#stat').textContent=t}
+  var curText='';
+  function modal(title,text,o){
+    o=o||{};curText=text||'';
+    $('#mt').textContent=title;$('#mb').textContent=text||'';$('#mb').hidden=!text;
+    var ml=$('#ml');ml.innerHTML='';
+    (o.list||[]).forEach(function(it){var b=document.createElement('button');b.textContent=it[0];
+      b.addEventListener('click',function(){closeModal();it[1]()});ml.appendChild(b)});
+    $('#mc').hidden=!text;
+    var me=$('#me');me.hidden=!o.extra;
+    if(o.extra){me.textContent=o.extra[0];me.onclick=function(){closeModal();o.extra[1]()}}
+    $('#modal').hidden=false;
+  }
+  function closeModal(){$('#modal').hidden=true}
+  function confirmM(msg,fn){modal(msg,'',{list:[['نعم',fn],['إلغاء',function(){}]]})}
+  function stopLive(){
+    if(liveT){clearInterval(liveT);liveT=null}
+    var d=$('#dash');if(d)d.remove();
+    if(document.fullscreenElement&&document.exitFullscreen){try{document.exitFullscreen()}catch(e){}}
+  }
+  function need(){if(!conn){stat('اتصل أولاً: اضغط «غير متصل».');return true}return false}
+  function setConn(on){
+    conn=on;var p=$('#pill');p.textContent=on?'محاكاة':'غير متصل';p.className='pill'+(on?' on':'');
+    $('#bt').setAttribute('class',on?'on':'');
+    $('#vin').textContent='VIN: '+(on?'SIM00TIGUAN000001':'--');
+    $('#proto').textContent='PROTOCOL: '+(on?'CAN 11/500 (SIM)':'--');
+    document.querySelectorAll('.tile').forEach(function(t){t.classList.toggle('off',!on)});
+  }
+  var A={
+    vin:function(){modal('VIN','SIM00TIGUAN000001')},
+    sup:function(){modal('الحساسات المدعومة ('+PIDS.length+')',PIDS.map(function(p){return p[0]+' '+p[1]}).join('\n'))},
+    dtc:function(){modal('الأعطال','P0133\nP0300',{extra:['مسح',function(){confirmM('مسح أعطال المحرك؟',function(){modal('مسح الأعطال','تم المسح (وهمي)')})}]})},
+    clr:function(){confirmM('مسح أعطال المحرك؟',function(){modal('مسح الأعطال','تم المسح (وهمي)')})},
+    scan:function(){stat('جاري فحص الوحدات...');setTimeout(function(){
+      mods=MODS;stat('وُجدت '+mods.length+' وحدة.');
+      modal('اختر الوحدة','',{list:mods.map(function(m){return [m.n,function(){sel=m;stat('الوحدة المحددة: '+m.n)}]})})},700)},
+    mdtc:function(){if(!sel){stat('نفّذ «فحص الوحدات» واختر وحدة أولاً.');return}var m=sel;
+      modal('أعطال '+m.n,m.d.length?m.d.join('\n'):'لا توجد أعطال',{extra:['مسح',function(){confirmM('مسح أعطال '+m.n+'؟',function(){modal('مسح '+m.n,'تم المسح (وهمي)')})}]})},
+    cod:function(){if(!sel){stat('نفّذ «فحص الوحدات» واختر وحدة أولاً.');return}
+      modal('ترميز '+sel.n,'الترميز الطويل:\n'+sel.c+'\n\nفي التطبيق الحقيقي تُحفظ نسخة منه في ملف نصي. القراءة فقط.')},
+    rep:function(){
+      var w=wave(),t='VIN: SIM00TIGUAN000001\n\n== OBD القياسي ==\n';
+      PIDS.forEach(function(p){t+='PID '+p[0]+': '+p[1]+': '+fmt(p,w)+'\n'});
+      t+='أعطال المحرك (OBD): P0133, P0300\n';
+      MODS.forEach(function(m){t+='\n== '+m.n+' ==\nرقم القطعة: SIM1\nإصدار البرنامج: SIM1\nالأعطال: '+(m.d.length?m.d.join('، '):'لا يوجد')+'\nالترميز: '+m.c+'\n'});
+      modal('تقرير كامل',t)},
+    live:function(){
+      stopLive();
+      var big=PIDS.filter(function(p){return p[0]==='0C'||p[0]==='0D'}),
+          small=PIDS.filter(function(p){return big.indexOf(p)<0}),L=big.concat(small);
+      var o=document.createElement('div');o.className='dash';o.id='dash';
+      o.innerHTML=DEFS+'<div class="dtop"><span>لوحة القيادة</span><button id="dx">إغلاق ✕</button></div>'+
+        '<div class="big">'+big.map(gauge).join('')+'</div><div class="small">'+small.map(gauge).join('')+'</div>';
+      document.body.appendChild(o);
+      try{if(o.requestFullscreen)o.requestFullscreen().catch(function(){})}catch(e){}
+      $('#dx').addEventListener('click',stopLive);
+      var nd=o.querySelectorAll('.nd'),vl=o.querySelectorAll('.val');
+      var draw=function(){var w=wave();L.forEach(function(p,i){
+        var v=p[5](w),f=frac(p,v);
+        nd[i].style.transform='rotate('+(-135+270*f)+'deg)';
+        vl[i].textContent=v.toFixed(p[6])})};
+      draw();liveT=setInterval(draw,400);
+    }
+  };
+  var TILES=[['dtc','الأعطال','warning'],['live','لوحة القيادة','speed'],['rep','تقرير كامل','report'],
+    ['vin','VIN','info'],['sup','الحساسات المدعومة','list'],['clr','مسح الأعطال','delete'],
+    ['scan','فحص الوحدات','search'],['mdtc','أعطال الوحدة','build'],['cod','الترميز','code']];
+  $('#tiles').innerHTML=TILES.map(function(t){
+    return '<button class="tile off" data-a="'+t[0]+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+ICON[t[2]]+'"/></svg>'+t[1]+'</button>'}).join('');
+  document.querySelectorAll('.tile').forEach(function(b){b.addEventListener('click',function(){if(need())return;A[b.dataset.a]()})});
+  $('#pill').addEventListener('click',function(){
+    if(conn){modal('الاتصال','',{list:[['قطع الاتصال',function(){stopLive();setConn(false);stat('تم قطع الاتصال.')}]]});return}
+    modal('اختر المحوّل','',{list:[
+      ['وضع المحاكاة (بدون سيارة)',function(){stat('جاري الاتصال...');setTimeout(function(){setConn(true);stat('وضع المحاكاة: البيانات وهمية للتجربة فقط.')},500)}],
+      ['محوّل Konnwei حقيقي (يعمل في تطبيق أندرويد فقط)',function(){stat('الاتصال بالمحوّل الحقيقي يعمل في تطبيق أندرويد. المتصفح لا يصل إلى البلوتوث الكلاسيكي.')}]]});
+  });
+  $('#mx').addEventListener('click',closeModal);
+  $('#mc').addEventListener('click',function(){try{navigator.clipboard.writeText(curText)}catch(e){}});
+  $('#modal').addEventListener('click',function(e){if(e.target===this)closeModal()});
+  setConn(false);
+})();
+</script>
+</body>
+</html>
